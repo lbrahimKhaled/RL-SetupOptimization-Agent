@@ -48,7 +48,8 @@ def provenance():
     from rlsetup.a2 import critic_link
     import hashlib
     a2_src = {str(p.relative_to(REPO)): sha256_file(p) for p in sorted((REPO / 'rlsetup/a2').glob('*.py'))}
-    a2_src['scripts/a2_pilot.py'] = sha256_file(REPO / 'scripts/a2_pilot.py')
+    for source in ('scripts/a2_pilot.py', 'scripts/a2_round2.py'):
+        a2_src[source] = sha256_file(REPO / source)
     return {'repo': git_state(REPO), 'a2_sources_sha256': a2_src,
             'a2_code_digest': hashlib.sha256(json.dumps(a2_src, sort_keys=True).encode()).hexdigest()[:16],
             'code_state': code_state(Track('Catalunya')), 'ocd_first_lap': git_state(ocd_first_lap_root()),
@@ -146,14 +147,23 @@ def actor_a1_alive():
 
 
 def cmd_run(args):
+    if args.procs < 1 or args.procs_max < 1:
+        raise SystemExit('A2 worker limits must be positive')
     root = root_of(args)
     specs = load_specs(args.list)
     if args.only:
         specs = [s for s in specs if s['job_id'] in args.only]
-    pending = [s for s in specs if not done(root, s)]
+    by_id = {}
+    for spec in specs:
+        jid = spec['job_id']
+        if jid in by_id and by_id[jid] != spec:
+            raise SystemExit(f'Conflicting A2 job specifications for {jid}')
+        by_id[jid] = spec
+    pending = [s for s in by_id.values() if not done(root, s)]
     launch_log = root / 'launch_log.jsonl'
-    print(f'{len(pending)} of {len(specs)} jobs pending')
+    print(f'{len(pending)} of {len(by_id)} jobs pending')
     running = {}
+    failed = []
     while pending or running:
         for jid, (proc, spec, t0) in list(running.items()):
             if proc.poll() is not None:
@@ -165,6 +175,8 @@ def cmd_run(args):
                 with open(launch_log, 'a') as fh:
                     fh.write(json.dumps(rec) + '\n')
                 print(json.dumps(rec), flush=True)
+                if proc.returncode or not ok:
+                    failed.append(jid)
         cap = args.procs if actor_a1_alive() else args.procs_max
         while pending and len(running) < cap:
             spec = pending.pop(0)
@@ -175,15 +187,18 @@ def cmd_run(args):
                 cmd += ['--list', str(p)]
             if args.smoke:
                 cmd.append('--smoke')
-            fh = open(out / 'stdout.log', 'a')
-            proc = subprocess.Popen(cmd, env=ENV, stdout=fh, stderr=subprocess.STDOUT, cwd=str(REPO))
+            with open(out / 'stdout.log', 'a') as fh:
+                proc = subprocess.Popen(cmd, env=ENV, stdout=fh, stderr=subprocess.STDOUT, cwd=str(REPO))
             running[spec['job_id']] = (proc, spec, time.time())
             rec = {'t': now(), 'event': 'start', 'job': spec['job_id'],
                    'name': f"{spec['group']}_{spec['name']}_s{spec['seed']}", 'cap': cap, 'running': len(running)}
             with open(launch_log, 'a') as f2:
                 f2.write(json.dumps(rec) + '\n')
             print(json.dumps(rec), flush=True)
-        time.sleep(5)
+        if running:
+            time.sleep(5)
+    if failed:
+        raise SystemExit(f'A2 jobs failed or missing results: {", ".join(failed)}')
 
 
 def cmd_status(args):

@@ -3,12 +3,15 @@ parts that map setups need the sf70h_f1 car and the actor-a1 worktree and are sk
 Run: PYTHONPATH=<ocd_first_lap-f1>:. .venv/bin/python -m pytest -q tests/test_a2_round2.py
 """
 import math
+from types import SimpleNamespace
 import numpy as np
 import pytest
 import torch
 
 from rlsetup.a2 import labels as L, critic2, actor2
 from rlsetup.a2.config import EvalConfig
+from rlsetup.runs import read_json, write_json
+from scripts import a2_round2 as runner
 
 
 def ep(seed, clean, lap=87.):
@@ -104,6 +107,16 @@ def test_gp_ard_interpolates_smooth_function():
     assert gp.th[1] > gp.th[0]                    # longer length scale on the irrelevant input
 
 
+def test_base3_deployed_uses_held_out_model_qss():
+    d = [{'setup_key': str(i), 'p': [.1 * i], 'q1': 0., 'y_qss': float(i), 'y_drv': 3. + 2. * i}
+         for i in range(6)]
+    folds = {r['setup_key']: i % 2 for i, r in enumerate(d)}
+    fitted_qss = np.array([r['y_qss'] for r in d]) + .75
+    cfg = critic2.CriticConfig(k_folds=2, gp_restarts=1)
+    result = critic2.baseline_cv(d, d, folds, cfg, fitted_qss)
+    assert np.allclose(result['base3_deployed'] - result['base3'], 1.5)
+
+
 def test_two_head_residual_and_fit():
     cfg = critic2.CriticConfig(lr=1e-2)
     rng = np.random.default_rng(0)
@@ -166,3 +179,160 @@ def test_forward_check_uses_new_setups_only():
     out = forward_check(rows, 2, lambda P: P[:, 0])      # predicts y = p0: increasing with p0, as are a < b < c
     assert out['new_setups'] == {'n': 3, 'spearman': 1.}
     assert out['all_rows']['n'] == 8 and out['all_rows']['spearman'] < 1.
+
+
+@pytest.mark.parametrize('rho', [None, math.nan, 0., -.14, math.inf])
+def test_undefined_or_nonpositive_forward_cannot_authorize_another_round(tmp_path, monkeypatch, rho):
+    monkeypatch.setattr(runner, 'ROOT', tmp_path)
+    write_json(runner.rdir(3) / 'summary.json', {'round': 3, 'continue': True, 'forward_cv': {'spearman': rho}})
+    with pytest.raises(SystemExit, match='did not authorize round 4'):
+        runner.require_open_round(4)
+    assert not runner.forward_passed(rho)
+
+
+def test_loop_and_standalone_proposals_honor_stored_stop(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, 'ROOT', tmp_path)
+    args = SimpleNamespace(round=4, last=4)
+    with pytest.raises(SystemExit, match='round 3 has no summary'):
+        runner.cmd_loop(args)
+    summary = runner.rdir(3) / 'summary.json'
+    write_json(summary, {'round': 3, 'continue': False, 'forward_cv': {'spearman': .1}})
+    for launch in (runner.cmd_loop, runner.cmd_propose):
+        with pytest.raises(SystemExit, match='did not authorize round 4'):
+            launch(args)
+    write_json(summary, {'round': 3, 'continue': True, 'forward_cv': {'spearman': .1}})
+    runner.require_open_round(4)
+    with pytest.raises(SystemExit, match=r'round must be in 2\.\.4'):
+        runner.cmd_loop(SimpleNamespace(round=4, last=5))
+    assert not runner.rdir(4).exists()
+
+
+def test_failed_qss_gate_persists_cv_and_rejects_cached_critic(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, 'ROOT', tmp_path)
+    monkeypatch.setattr(runner, 'SMOKE', True)
+    monkeypatch.setattr(runner, 'load_data', lambda _: ([], [], {'control_sto_s': 87., 'qss_r5_s': 84.}))
+    rep = {'arms': {'residual': {'qss_actor_region': {'r2': .89}, 'qss': {'r2': .95}, 'drv': {'rmse_s': .2}},
+                    'base3_deployed': {'drv': {'rmse_s': .3}}}}
+    monkeypatch.setattr(critic2, 'cv_report', lambda *args: (rep, {'residual': (1., 100)}))
+    monkeypatch.setattr(critic2, 'fit_twins', lambda *args: pytest.fail('rejected critic fit'))
+    args = SimpleNamespace(round=2)
+    for _ in range(2):
+        with pytest.raises(SystemExit, match='B10'):
+            runner.cmd_critic(args)
+        assert not (runner.rdir(2) / 'critic.pt').exists()
+    cv = read_json(runner.rdir(2) / 'critic_cv.json')
+    assert cv['gate_qss_r2'] is False and cv['gate_qss_all_rows_pass'] is True
+    torch.save({'meta': {'round': 2, 'gate_qss_r2': False}}, runner.rdir(2) / 'critic.pt')
+    for command in (runner.cmd_critic, runner.cmd_propose):
+        with pytest.raises(SystemExit, match='cached critic did not pass'):
+            command(args)
+
+
+def test_fresh_critic_requires_complete_round1_labels(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, 'ROOT', tmp_path)
+    monkeypatch.setattr(runner, 'R1', tmp_path / 'round1')
+    monkeypatch.setattr(runner, 'require_qss_batch', lambda k: None)
+    spec = {'group': 'C2', 'name': 'lookup01', 'seed': 0, 'job_id': 'round1-job'}
+    monkeypatch.setattr(runner, 'r1_specs', lambda: [spec])
+    job_path = runner.job_dir(runner.R1, spec)
+    args = SimpleNamespace(round=2)
+    with pytest.raises(SystemExit, match='missing matching result.json'):
+        runner.cmd_critic(args)
+    write_json(job_path / 'result.json', {'job': 'round1-job', 'status': 'partial', 'stochastic': []})
+    for job, complete in [('round1-job', False), ('wrong-job', True)]:
+        write_json(job_path / 'label7.json', {'job': job, 'label': {'complete': complete}})
+        with pytest.raises(SystemExit, match='Round-1 labels are incomplete'):
+            runner.cmd_critic(args)
+    write_json(job_path / 'label7.json', {'job': 'round1-job', 'label': {'complete': True}})
+
+    def training_data(k):
+        assert k == 1
+        raise RuntimeError('training inputs accepted')
+
+    monkeypatch.setattr(runner, 'load_data', training_data)
+    with pytest.raises(RuntimeError, match='training inputs accepted'):
+        runner.cmd_critic(args)
+
+
+def test_round_requires_job_results_before_wave2_or_close(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, 'ROOT', tmp_path)
+    sp = {'group': 'R2', 'name': 'prop01', 'seed': 5, 'job_id': 'pending'}
+    write_json(tmp_path / 'lists/r2_w1.json', {'jobs': [sp]})
+    for command in (runner.cmd_wave2, runner.cmd_close):
+        with pytest.raises(SystemExit, match='w1 is missing job results: pending'):
+            command(SimpleNamespace(round=2, last=4))
+    write_json(runner.job_dir(tmp_path, sp) / 'result.json', {'job': 'pending'})
+    with pytest.raises(SystemExit, match='w2 has no job list'):
+        runner.cmd_close(SimpleNamespace(round=2, last=4))
+
+
+def test_close_uses_frozen_fallback_score_and_stops_on_undefined_rank(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, 'ROOT', tmp_path)
+    rows = [_row('r5_ft', 0, 87., 85., 'r5', control=True),
+            *[_row('a', seed, 86., 84., 'a') for seed in (5, 6, 11)],
+            _row('b', 5, 86.1, 84.1, 'b'), _row('c', 6, 86.2, 84.2, 'c')]
+    summary = L.relabel(rows, 84.)
+    for row in rows:
+        row.update(group='R2', round=1 if row['is_control'] else 2,
+                   p=[row['mean7_s'] - 86.], physical=[], clean_rate=1.)
+    monkeypatch.setattr(runner, 'load_data', lambda k: (rows, [], summary))
+    meta = {'actor_score': 'base3', 'base3_w': [1., 0., 0.], 'measured_P': [[1.]]}
+
+    class Critic:
+        def __call__(self, P, k):
+            return P[:, 0], P[:, 0]
+
+        def predict_np(self, P, k):
+            return P[:, 0], P[:, 0]
+
+    monkeypatch.setattr(runner, 'load_critic', lambda k: (Critic(), meta))
+    write_json(tmp_path / 'lists/r2_w1.json', {'jobs': []})
+    write_json(tmp_path / 'lists/r2_w2.json', {'jobs': [], 'picks': [{'setup_key': 'a'}]})
+    write_json(runner.rdir(2) / 'actor.json', {'info': {}})
+    result = runner.cmd_close(SimpleNamespace(round=2, last=4))
+    assert result['improved'] and not result['continue'] and result['stop_forward_cv']
+    fwd = read_json(runner.rdir(2) / 'summary.json')['forward_cv']
+    assert fwd['score_kind'] == 'base3' and fwd['spearman'] is None
+    assert fwd['raw_mlp']['new_setups']['spearman'] == 1.
+
+
+@pytest.mark.parametrize(('rc', 'has_result'), [(0, False), (7, True)])
+def test_worker_failure_exits_nonzero_and_resume_skips_completed_jobs(tmp_path, monkeypatch, rc, has_result):
+    from scripts import a2_pilot as pilot
+
+    completed = {'group': 'R2', 'name': 'done', 'seed': 5, 'job_id': 'done'}
+    sp = {'group': 'R2', 'name': 'prop01', 'seed': 5, 'job_id': 'trial'}
+    path = tmp_path / 'list.json'
+    write_json(path, {'jobs': [completed, sp]})
+    write_json(pilot.job_dir(tmp_path, completed) / 'result.json', {'job': 'done'})
+    monkeypatch.setattr(pilot, 'actor_a1_alive', lambda: False)
+    monkeypatch.setattr(pilot.time, 'sleep', lambda _: None)
+    calls = []
+
+    def start(cmd, **kwargs):
+        calls.append(cmd[cmd.index('--job') + 1])
+        result_path = pilot.job_dir(tmp_path, sp) / 'result.json'
+        if has_result or len(calls) > 1:
+            write_json(result_path, {'job': 'trial'})
+        return SimpleNamespace(poll=lambda: rc, returncode=rc)
+
+    monkeypatch.setattr(pilot.subprocess, 'Popen', start)
+    args = SimpleNamespace(root=tmp_path, list=[path, path], only=None, procs=2, procs_max=2, smoke=False)
+    with pytest.raises(SystemExit, match='failed or missing results: trial'):
+        pilot.cmd_run(args)
+    rc = 0
+    pilot.cmd_run(args)
+    assert calls == ['trial'] * (1 if has_result else 2)
+
+
+def test_frozen_wave_rejects_a_different_critic_checkpoint(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, 'ROOT', tmp_path)
+    path = runner.rdir(2) / 'critic.pt'
+    path.parent.mkdir()
+    path.write_bytes(b'critic A')
+    wave = {'actor': {'score_kind': 'mlp'}, 'critic_sha256': runner.sha256_file(path)}
+    meta = {'actor_score': 'mlp'}
+    runner.check_wave_critic(2, wave, meta)
+    path.write_bytes(b'critic B')
+    with pytest.raises(SystemExit, match='generated by a different critic checkpoint'):
+        runner.check_wave_critic(2, wave, meta)

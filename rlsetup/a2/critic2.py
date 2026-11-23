@@ -16,9 +16,12 @@ reliable measured setup of the training data); GP with ARD on (p, y_qss) (numpy 
 from dataclasses import dataclass, asdict
 import copy
 import math
+from pathlib import Path
+import tempfile
 import numpy as np
 import torch
 from torch import nn
+from ..runs import replace_file
 
 
 @dataclass(frozen=True)
@@ -238,13 +241,14 @@ def _arrays(Q, D):
 
 
 def mlp_cv(Q, D, fold_of, arm, cfg):
-    """Held-out predictions of one MLP arm for every (w_drv, steps): {(w, steps): (yd_hat (nD,), yq_hat (nQ,))}."""
+    """Held-out predictions per (w_drv, steps): driven head on D, then QSS head on Q and on D."""
     mode, use_q1 = MLP_ARMS[arm]
     Pq, yq, q1q, Pd, yd, q1d, _ = _arrays(Q, D)
     fq = np.array([fold_of[r['setup_key']] for r in Q])
     fd = np.array([fold_of[r['setup_key']] for r in D])
     ws = (1.,) if mode == 'drv_only' else cfg.w_drv_grid
-    out = {(w, s): (np.full(len(D), np.nan), np.full(len(Q), np.nan)) for w in ws for s in cfg.steps_grid}
+    out = {(w, s): (np.full(len(D), np.nan), np.full(len(Q), np.nan), np.full(len(D), np.nan))
+           for w in ws for s in cfg.steps_grid}
     for f in range(cfg.k_folds):
         tq, td = fq != f, fd != f
         feat = Features(q1q[tq], use_q1)
@@ -252,19 +256,22 @@ def mlp_cv(Q, D, fold_of, arm, cfg):
             m, snaps = fit_mlp(feat.np(Pq[tq], q1q[tq]), yq[tq], feat.np(Pd[td], q1d[td]), yd[td], mode, w,
                                cfg.steps_grid, cfg, cfg.seed)
             for s, st in snaps.items():
-                _, ydh = predict(m, st, feat.np(Pd[~td], q1d[~td]))
+                yqdh, ydh = predict(m, st, feat.np(Pd[~td], q1d[~td]))
                 yqh, _ = predict(m, st, feat.np(Pq[~tq], q1q[~tq]))
                 out[(w, s)][0][~td] = ydh
                 out[(w, s)][1][~tq] = yqh
+                out[(w, s)][2][~td] = yqdh
     return out
 
 
-def baseline_cv(Q, D, fold_of, cfg):
-    """Held-out driven predictions of the baselines {name: yd_hat}."""
+def baseline_cv(Q, D, fold_of, cfg, fitted_qss=None):
+    """Held-out driven predictions. The deployed base3 arm uses out-of-fold QSS-head predictions."""
     _, _, _, Pd, yd, _, yqd = _arrays(Q, D)
     keys = np.array([r['setup_key'] for r in D])
     fd = np.array([fold_of[k] for k in keys])
     out = {k: np.full(len(D), np.nan) for k in ('constant', 'ridge', 'base3', 'gp_ard')}
+    if fitted_qss is not None:
+        out['base3_deployed'] = np.full(len(D), np.nan)
     for f in range(cfg.k_folds):
         tr, te = fd != f, fd == f
         if not te.any():
@@ -273,7 +280,10 @@ def baseline_cv(Q, D, fold_of, cfg):
         out['ridge'][te] = ridge_pred(ridge_fit(Pd[tr], yd[tr], cfg.ridge_alpha), Pd[te])
         dtr = nearest_dist(Pd[tr], Pd[tr], keys[tr], keys[tr])
         w = base3_fit(yqd[tr], dtr, yd[tr])
-        out['base3'][te] = base3_pred(w, yqd[te], nearest_dist(Pd[te], Pd[tr]))
+        dte = nearest_dist(Pd[te], Pd[tr])
+        out['base3'][te] = base3_pred(w, yqd[te], dte)
+        if fitted_qss is not None:
+            out['base3_deployed'][te] = base3_pred(w, fitted_qss[te], dte)
         sq = float(np.std(yqd[tr]) or 1.)
         gp = GP().fit(np.hstack([Pd[tr], yqd[tr, None] / sq]), yd[tr], cfg.gp_restarts, cfg.seed)
         out['gp_ard'][te] = gp.predict(np.hstack([Pd[te], yqd[te, None] / sq]))
@@ -288,6 +298,7 @@ def cv_report(Q, D, cfg, scale_drv, scale_qss, arms=tuple(MLP_ARMS)):
     near = np.array([r.get('part') != 'f' for r in Q])       # B10 gate scope: all but the space-filling sample (f)
     rep, chosen = {'n_qss_rows': len(Q), 'n_drv_rows': len(D), 'n_drv_setups': len({r['setup_key'] for r in D}),
                    'k_folds': cfg.k_folds, 'arms': {}}, {}
+    fitted_qss = None
     for arm in arms:
         pr = mlp_cv(Q, D, fold_of, arm, cfg)
         grid = {f'w{w:g}_s{s}': float(np.sqrt(np.mean((pr[(w, s)][0] - yd) ** 2))) * scale_drv for (w, s) in pr}
@@ -299,8 +310,10 @@ def cv_report(Q, D, cfg, scale_drv, scale_qss, arms=tuple(MLP_ARMS)):
             e['qss'] = metrics(yq, pr[(w, s)][1], scale_qss, cfg.n_boot, cfg.seed)
             e['qss_actor_region'] = metrics(yq[near], pr[(w, s)][1][near], scale_qss, cfg.n_boot, cfg.seed)
             e['qss_space_fill'] = metrics(yq[~near], pr[(w, s)][1][~near], scale_qss, cfg.n_boot, cfg.seed)
+        if arm == 'residual':
+            fitted_qss = pr[(w, s)][2]
         rep['arms'][arm] = e
-    for name, yh in baseline_cv(Q, D, fold_of, cfg).items():
+    for name, yh in baseline_cv(Q, D, fold_of, cfg, fitted_qss).items():
         rep['arms'][name] = {'drv': metrics(yd, yh, scale_drv, cfg.n_boot, cfg.seed)}
     rep['note'] = ('w_drv and steps are picked on the same CV folds that report the metrics (slightly optimistic for '
                    'the MLP arms)')
@@ -348,8 +361,17 @@ def fit_twins(Q, D, arm, w_drv, steps, cfg, n_twins=2):
 
 
 def save(path, tc, meta):
-    torch.save({'states': [m.state_dict() for m in tc.models], 'feat': tc.feat.to_dict(), 'mode': tc.mode,
-                'meta': meta}, path)
+    path = Path(path)
+    payload = {'states': [m.state_dict() for m in tc.models], 'feat': tc.feat.to_dict(), 'mode': tc.mode,
+               'meta': meta}
+    tmp = tempfile.NamedTemporaryFile(dir=path.parent, prefix=f'.{path.name}.', suffix='.tmp', delete=False)
+    tmp_path = Path(tmp.name)
+    try:
+        with tmp:
+            torch.save(payload, tmp)
+        replace_file(tmp_path, path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
 def config_dict(cfg):

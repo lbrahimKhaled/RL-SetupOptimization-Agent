@@ -29,8 +29,9 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / 'scripts'))
 from rlsetup.a2 import config as C          # noqa: E402
+from rlsetup.provenance import sha256_file  # noqa: E402
 from rlsetup.runs import write_json, read_json   # noqa: E402
-from a2_pilot import PY, ENV, now, load_specs, job_dir   # noqa: E402
+from a2_pilot import PY, ENV, now, load_specs, job_dir, done   # noqa: E402
 
 R1 = C.OUT_ROOT
 R2 = C.OUT_ROOT / 'round2'
@@ -40,6 +41,8 @@ R1_LISTS = [R1 / 'lists/c0.json', R1 / 'lists/round1_c234.json', R1 / 'lists/rou
 ROOT = R2          # set to R2 / 'smoke' by --smoke
 SMOKE = False
 POOL = {2: (5, 6), 3: (7, 8), 4: (9, 10)}      # B15: R5 control seeds per round (proposals use the same pool)
+FIRST_ROUND, LAST_ROUND = min(POOL), max(POOL)  # B17 hard cap
+QSS_GATE_SCOPE = 'actor region excluding the space-filling sample (f)'
 CONFIRM_SEED0 = 11                              # confirmation seeds beyond the pool: 11, 12, ... (fresh per setup)
 A1_PROPOSALS = C.ACTOR_WORKTREE / 'runs/actor_a1/deliver_20261123_120856Z/proposals.json'
 
@@ -104,11 +107,12 @@ def rescore_dirs(specs, root):
     todo = []
     for s in specs:
         d = job_dir(root, s)
-        if (d / 'label7.json').exists():
-            continue
         r = read_json(d / 'result.json')
-        if r is None:
-            raise SystemExit(f'{d.name}: no result.json')
+        if not r or r.get('job') != s['job_id']:
+            raise SystemExit(f'{d.name}: missing matching result.json')
+        saved = read_json(d / 'label7.json')
+        if saved and saved.get('job') == s['job_id'] and (saved['label']['complete'] or r['status'] == 'infeasible'):
+            continue
         lab = label7(r.get('stochastic') or [])
         todo.append((0 if lab['complete'] else -(7 - lab['n_clean']), str(d)))
     return [d for _, d in sorted(todo)]
@@ -116,6 +120,8 @@ def rescore_dirs(specs, root):
 
 def run_workers(dirs, procs, logname):
     """Round-robin the folders over `procs` worker processes; wait for all."""
+    if procs < 1:
+        raise SystemExit('Re-score worker limit must be positive')
     chunks = [dirs[i::procs] for i in range(procs) if dirs[i::procs]]
     R2.mkdir(parents=True, exist_ok=True)
     procs_ = []
@@ -129,13 +135,54 @@ def run_workers(dirs, procs, logname):
 
 
 def cmd_rescore(args):
-    dirs = rescore_dirs(r1_specs(), R1)
+    specs = r1_specs()
+    dirs = rescore_dirs(specs, R1)
     print(f'{now()} rescore {len(dirs)} job folders on {args.procs} processes', flush=True)
     run_workers(dirs, args.procs, 'rescore')
+    missing = rescore_dirs(specs, R1)
+    if missing:
+        raise SystemExit(f'Re-score workers left {len(missing)} jobs without labels')
     print(f'{now()} rescore done', flush=True)
 
 
 # --- shared helpers -------------------------------------------------------------------------------------------------
+def require_round(k):
+    if not FIRST_ROUND <= k <= LAST_ROUND:
+        raise SystemExit(f'B17: round must be in {FIRST_ROUND}..{LAST_ROUND}, got {k}')
+
+
+def forward_passed(rho):
+    return rho is not None and math.isfinite(rho) and rho > 0
+
+
+def previous_summary(k):
+    prev = read_json(rdir(k - 1) / 'summary.json')
+    if prev is None:
+        raise SystemExit(f'B17: round {k - 1} has no summary; round {k} cannot start')
+    return prev
+
+
+def require_open_round(k):
+    """Check continuation before starting any new acquisition, including standalone commands."""
+    require_round(k)
+    if k > FIRST_ROUND:
+        prev = previous_summary(k)
+        rho = prev.get('forward_cv', {}).get('spearman')
+        if prev.get('round') != k - 1 or prev.get('continue') is not True or not forward_passed(rho):
+            raise SystemExit(f'B17: round {k - 1} did not authorize round {k}')
+
+
+def require_completed_wave(k, wave):
+    path = ROOT / 'lists' / f'r{k}_{wave}.json'
+    data = read_json(path)
+    if data is None:
+        raise SystemExit(f'Round {k} {wave} has no job list: {path}')
+    missing = [sp['job_id'] for sp in data['jobs'] if not done(ROOT, sp)]
+    if missing:
+        raise SystemExit(f'Round {k} {wave} is missing job results: {", ".join(missing)}')
+    return data
+
+
 def base_env():
     """(R5 TrainConfig, Track, R5 setup)."""
     from ocd_lap.track import Track
@@ -171,6 +218,18 @@ def qss_batch_rows(upto):
     return rows
 
 
+def require_qss_batch(k):
+    path = R2 / 'qss' / f'batch_r{k}.json'
+    batch = read_json(path)
+    if batch is None:
+        raise SystemExit(f'Round {k} has no QSS batch list: {path}')
+    done_keys = {json.loads(line)['setup_key'] for f in (R2 / 'qss').glob(f'batch_r{k}_rows_*.jsonl')
+                 for line in f.read_text().splitlines() if line.strip()}
+    missing = {point['setup_key'] for point in batch['points']} - done_keys
+    if missing:
+        raise SystemExit(f'Round {k} QSS batch is missing {len(missing)} results')
+
+
 def load_data(upto):
     """Driven rows of rounds <= upto; QSS batches of rounds <= upto + 1 (a round's batch is run before its critic)."""
     from rlsetup.a2 import dataset
@@ -181,6 +240,7 @@ def load_data(upto):
 def cmd_qss_list(args):
     from rlsetup.a2 import qss_batch, dataset
     k = args.round
+    require_open_round(k)
     out = R2 / 'qss' / f'batch_r{k}.json'
     if out.exists():
         print('exists', out, read_json(out)['hash'][:16])
@@ -196,7 +256,7 @@ def cmd_qss_list(args):
                                                     C.ACTOR_WORKTREE / 'runs/actor_a1/deliver_20261123_120856Z/proposals.json')
         extra = {'top5': [(s['name'], s['y_drv']) for s in top5], 'n_clean_centres': len(clean)}
     else:
-        top3 = read_json(R2 / f'round{k - 1}' / 'summary.json')['top3_for_qss']
+        top3 = previous_summary(k)['top3_for_qss']
         seen = {r['setup_key'] for r in qr}
         pts, rej = qss_batch.round_batch(base, snap, [(t['name'], t['p']) for t in top3], k, seen)
         counts, extra = {'unique_feasible': len(pts)}, {'top3': top3}
@@ -208,6 +268,7 @@ def cmd_qss_list(args):
 
 def cmd_qss_worker(args):
     from rlsetup.a2 import qss_batch
+    require_open_round(args.round)
     cfg, tr, base = base_env()
     snap = C.A2Config().snap_rel_tol
     b = read_json(R2 / 'qss' / f'batch_r{args.round}.json')
@@ -222,6 +283,9 @@ def cmd_qss_worker(args):
 
 
 def cmd_qss_run(args):
+    require_open_round(args.round)
+    if args.procs < 1:
+        raise SystemExit('QSS worker limit must be positive')
     print(f'{now()} QSS batch round {args.round} on {args.procs} processes', flush=True)
     ps = [subprocess.Popen([PY, str(Path(__file__).resolve()), 'qss-worker', '--round', str(args.round),
                             '--procs', str(args.procs), '--worker', str(i)], env=ENV, cwd=str(REPO))
@@ -231,6 +295,7 @@ def cmd_qss_run(args):
     print(f'{now()} QSS batch done rc {rc}, {n} rows', flush=True)
     if any(rc):
         raise SystemExit(1)
+    require_qss_batch(args.round)
 
 
 def cmd_data(args):
@@ -250,9 +315,7 @@ def critic_cfg():
 
 
 def rdir(k):
-    d = ROOT / f'round{k}'
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    return ROOT / f'round{k}'
 
 
 def train_rows(dr, qr):
@@ -261,13 +324,18 @@ def train_rows(dr, qr):
 
 
 def cmd_critic(args):
-    import torch
     from rlsetup.a2 import critic2
     k = args.round
+    require_open_round(k)
     out = rdir(k) / 'critic.pt'
     if out.exists():
+        read_accepted_critic(k)
         print('exists', out)
         return
+    if not SMOKE:
+        require_qss_batch(k)
+        if rescore_dirs(r1_specs(), R1):
+            raise SystemExit('Round-1 labels are incomplete; finish the re-score before fitting the critic')
     cfg = critic_cfg()
     dr, qr, summ = load_data(k - 1 if not SMOKE else 1)
     D, Q = train_rows(dr, qr)
@@ -276,11 +344,18 @@ def cmd_critic(args):
     rep, chosen = critic2.cv_report(Q, D, cfg, sd, sq)
     rep['wall_s'] = time.time() - t
     prim = rep['arms']['residual']
-    gate_qss = prim['qss_actor_region']['r2'] > cfg.qss_r2_gate     # B10 scope: see critic2.cv_report
-    beats_base3 = prim['drv']['rmse_s'] < rep['arms']['base3']['drv']['rmse_s']
+    gate_qss = prim['qss_actor_region']['r2'] > cfg.qss_r2_gate
+    gate_fields = {'gate_qss_r2': gate_qss, 'gate_qss_scope': QSS_GATE_SCOPE,
+                   'gate_qss_all_rows_pass': prim['qss']['r2'] > cfg.qss_r2_gate}
+    deployed_rmse = rep['arms']['base3_deployed']['drv']['rmse_s']
+    beats_base3 = prim['drv']['rmse_s'] < deployed_rmse
+    write_json(rdir(k) / 'critic_cv.json', {**rep, **gate_fields, 'mlp_beats_base3': beats_base3,
+                                            'base3_comparison': 'base3_deployed', 'labels': summ,
+                                            'chosen': {a: list(v) for a, v in chosen.items()}})
     arm = 'residual'
     if not gate_qss:
-        print('B10 gate: QSS head CV R2 (actor region)', prim['qss_actor_region']['r2'], '<=', cfg.qss_r2_gate)
+        raise SystemExit(f'B10: QSS head CV R² {prim["qss_actor_region"]["r2"]:.3f} did not exceed '
+                         f'{cfg.qss_r2_gate:g} in the {QSS_GATE_SCOPE}')
     w, st = chosen[arm]
     tc, tinfo = critic2.fit_twins(Q, D, arm, w, st, cfg)
     # 3-number baseline on all training rows (used by the actor if the MLP does not beat it, B9)
@@ -288,25 +363,32 @@ def cmd_critic(args):
     keys = np.array([r['setup_key'] for r in D])
     b3 = critic2.base3_fit(np.array([r['y_qss'] for r in D]), critic2.nearest_dist(Pd, Pd, keys, keys),
                            np.array([r['y_drv'] for r in D]))
-    meta = {'round': k, 'arm': arm, 'w_drv': w, 'steps': st, 'twins': tinfo, 'gate_qss_r2': gate_qss,
+    meta = {'round': k, 'arm': arm, 'w_drv': w, 'steps': st, 'twins': tinfo, **gate_fields,
             'mlp_beats_base3': beats_base3, 'actor_score': 'mlp' if beats_base3 else 'base3',
             'base3_w': b3.tolist(), 'labels': summ, 'config': critic2.config_dict(cfg), 'created': now(),
             'measured_P': sorted({tuple(r['p']) for r in D}), 'n_train_drv': len(D), 'n_train_qss': len(Q)}
     critic2.save(out, tc, meta)
-    write_json(rdir(k) / 'critic_cv.json', {**rep, 'gate_qss_r2': gate_qss, 'mlp_beats_base3': beats_base3,
-                                            'labels': summ, 'chosen': {a: list(v) for a, v in chosen.items()}})
     print(f'{now()} critic round {k}: QSS R2 {prim["qss"]["r2"]:.3f} (actor region '
           f'{prim["qss_actor_region"]["r2"]:.3f}) drv RMSE {prim["drv"]["rmse_s"]:.3f} s '
-          f'(base3 {rep["arms"]["base3"]["drv"]["rmse_s"]:.3f} s) rho {prim["drv"]["spearman"]:.2f} '
+          f'(deployed base3 {deployed_rmse:.3f} s) rho {prim["drv"]["spearman"]:.2f} '
           f'chosen w {w} steps {st}; actor score {meta["actor_score"]}; {rep["wall_s"]:.0f} s', flush=True)
-    if not gate_qss:
-        raise SystemExit('B10: QSS head CV R2 below the gate; fix the body before using the driven head')
+
+
+def read_accepted_critic(k):
+    import torch
+    path = rdir(k) / 'critic.pt'
+    if not path.exists():
+        raise SystemExit(f'Round {k} has no accepted critic checkpoint: {path}')
+    checkpoint = torch.load(path, weights_only=False)
+    meta = checkpoint.get('meta', {})
+    if meta.get('round') != k or meta.get('gate_qss_r2') is not True:
+        raise SystemExit(f'B10: cached critic did not pass the gate for round {k}; archive {path} before refitting')
+    return checkpoint
 
 
 def load_critic(k):
-    import torch
     from rlsetup.a2 import critic2
-    d = torch.load(rdir(k) / 'critic.pt', weights_only=False)
+    d = read_accepted_critic(k)
     feat = critic2.Features([0., 1.], d['feat']['use_q1'])
     feat.mu, feat.sd = d['feat']['mu'], d['feat']['sd']
     cfg = critic2.CriticConfig(**{kk: tuple(v) if isinstance(v, list) else v for kk, v in d['meta']['config'].items()})
@@ -319,6 +401,21 @@ def load_critic(k):
             p.requires_grad_(False)
         models.append(m)
     return critic2.TwinCriticOCD(models, feat, d['mode']), d['meta']
+
+
+def acquisition_score(tc, meta):
+    from rlsetup.a2.actor2 import Score
+    return Score(tc, meta['actor_score'], meta['base3_w'], measured=meta['measured_P'])
+
+
+def check_wave_critic(k, wave, meta):
+    """Prevent scoring an existing proposal batch with a different critic."""
+    digest = wave.get('critic_sha256')
+    if digest is not None and digest != sha256_file(rdir(k) / 'critic.pt'):
+        raise SystemExit(f'Round {k} wave 1 was generated by a different critic checkpoint')
+    score_kind = wave.get('actor', {}).get('score_kind')
+    if score_kind is not None and score_kind != meta['actor_score']:
+        raise SystemExit(f'Round {k} wave 1 used a different acquisition score')
 
 
 # --- actor + job lists ------------------------------------------------------------------------------------------------
@@ -354,7 +451,7 @@ def state_of(k):
     """Loop state before round k: radius, incumbent (setup_key, name, p)."""
     if k == 2:
         return {'r': 0.3, 'incumbent': None}
-    return read_json(rdir(k - 1) / 'summary.json')['next_state']
+    return previous_summary(k)['next_state']
 
 
 def write_round_list(k, wave, specs, extra):
@@ -379,17 +476,19 @@ def cmd_propose(args):
     from rlsetup.a2 import actor2, dataset, setup_map
     from rlsetup.a2.joblist import make_spec
     k = args.round
-    if (ROOT / 'lists' / f'r{k}_w1.json').exists():
+    require_open_round(k)
+    torch.set_num_threads(1)
+    tc, meta = load_critic(k)
+    existing = read_json(ROOT / 'lists' / f'r{k}_w1.json')
+    if existing is not None:
+        check_wave_critic(k, existing, meta)
         print('exists', k)
         return
-    torch.set_num_threads(1)
     cfg_a = actor2.Actor2Config(steps=100, n_proposals=2, n_perturb=1, alphas=(0.5, 1.)) if SMOKE else actor2.Actor2Config()
-    tc, meta = load_critic(k)
     dr, qr, summ = load_data(k - 1 if not SMOKE else 1)
     stable = dataset.setup_table(dr)
     measured = np.array([s['p'] for s in stable], float)
-    score = actor2.Score(tc, meta['actor_score'], meta['base3_w'],
-                         measured=np.array([s['p'] for s in stable if s['n_reliable'] > 0], float))
+    score = acquisition_score(tc, meta)
     st = state_of(k)
     _, _, base = base_env()
     p_r5 = setup_map.p_of(base)
@@ -420,8 +519,8 @@ def cmd_propose(args):
         specs.append(make_spec(f'R{k}', f'pert{i + 1}', x, pool[i % 2], True, a2,
                                {'rule': f'perturbation of the incumbent ({info["incumbent"]}) at radius r', 'round': k,
                                 **{kk: v for kk, v in c.items() if kk != 'p'}}))
-    write_round_list(k, 'w1', specs, {'round': k, 'wave': 1, 'actor': {kk: v for kk, v in info.items()
-                                                                       if kk != 'candidates'}})
+    write_round_list(k, 'w1', specs, {'round': k, 'wave': 1, 'critic_sha256': sha256_file(rdir(k) / 'critic.pt'),
+                                      'actor': {kk: v for kk, v in info.items() if kk != 'candidates'}})
     print(f'{now()} propose round {k}: alpha {info["alpha"]}, {len(props)} proposals, {len(perts)} perturbations, '
           f'projection rate {info["projection_rate"]:.2f}, {info["wall_s"]:.0f} s', flush=True)
 
@@ -440,18 +539,21 @@ def cmd_wave2(args):
     from rlsetup.a2 import dataset
     from rlsetup.a2.joblist import make_spec
     k = args.round
+    require_open_round(k)
+    wave1 = require_completed_wave(k, 'w1')
+    check_wave_critic(k, wave1, read_accepted_critic(k)['meta'])
+    w1 = wave1['jobs']
     if (ROOT / 'lists' / f'r{k}_w2.json').exists():
         print('exists', k)
         return
     dr, qr, summ = load_data(k if not SMOKE else 1)
     if SMOKE:
-        dr = dr + dataset.driven_rows([(ROOT, read_json(ROOT / 'lists' / f'r{k}_w1.json')['jobs'], k)], job_dir)
+        dr = dr + dataset.driven_rows([(ROOT, w1, k)], job_dir)
         from rlsetup.a2.labels import relabel
         relabel(dr, summ['qss_r5_s'])
     stable = {s['setup_key']: s for s in dataset.setup_table(dr)}
-    w1 = read_json(ROOT / 'lists' / f'r{k}_w1.json')['jobs']
-    from rlsetup.a2.labels import setup_key
-    w1_rows = [r for r in dr if r['round'] == k and not r['is_control'] and r['reliable']]
+    w1_ids = {sp['job_id'] for sp in w1}
+    w1_rows = [r for r in dr if r['job'] in w1_ids and not r['is_control'] and r['reliable']]
     top = []
     for r in sorted(w1_rows, key=lambda r: r['y_drv']):
         if r['setup_key'] not in [t['setup_key'] for t in top]:
@@ -478,13 +580,14 @@ def cmd_wave2(args):
 
 
 def run_list(k, wave):
+    require_open_round(k)
     cmd = [PY, str(REPO / 'scripts/a2_pilot.py'), 'run', '--root', str(ROOT), '--list',
            str(ROOT / 'lists' / f'r{k}_{wave}.json'), '--procs', '8', '--procs-max', '8']
     if SMOKE:
         cmd.append('--smoke')
     print(f'{now()} run round {k} {wave}', flush=True)
-    rc = subprocess.run(cmd, env=ENV, cwd=str(REPO), stdout=open(ROOT / f'run_r{k}_{wave}.log', 'a'),
-                        stderr=subprocess.STDOUT).returncode
+    with open(ROOT / f'run_r{k}_{wave}.log', 'a') as log:
+        rc = subprocess.run(cmd, env=ENV, cwd=str(REPO), stdout=log, stderr=subprocess.STDOUT).returncode
     print(f'{now()} round {k} {wave} done rc {rc}', flush=True)
     if rc:
         raise SystemExit(rc)
@@ -498,6 +601,10 @@ def confirmed(stable, n_min=3):
 def cmd_close(args):
     from rlsetup.a2 import dataset
     k = args.round
+    require_round(k)
+    require_round(args.last)
+    wave1 = require_completed_wave(k, 'w1')
+    w2 = require_completed_wave(k, 'w2')
     dr, qr, summ = load_data(k)
     stable = dataset.setup_table(dr)
     by = {s['setup_key']: s for s in stable}
@@ -507,7 +614,6 @@ def cmd_close(args):
     st = state_of(k)
     inc = st['incumbent']
     inc_row = by[inc['setup_key']] if inc else next(s for s in stable if s['is_r5'])
-    w2 = read_json(ROOT / 'lists' / f'r{k}_w2.json')
     cand_keys = {p['setup_key'] for p in w2['picks']}
     conf = [s for s in confirmed(stable) if s['setup_key'] in cand_keys]
     best = min(conf, key=lambda s: s['y_drv']) if conf else None
@@ -516,13 +622,16 @@ def cmd_close(args):
     # forward critic check (B9 / B17 as decided in spec 0c.8): the critic used for round k (trained on rounds < k),
     # judged on the setups new in round k (per-setup means); the all-rows number is logged only
     tc, meta = load_critic(k)
-    fwd = dataset.forward_check(dr, k, lambda P: tc.predict_np(P, 0)[1])
+    check_wave_critic(k, wave1, meta)
+    fwd = dataset.forward_check(dr, k, acquisition_score(tc, meta).np)
+    fwd['score_kind'] = meta['actor_score']
+    if meta['actor_score'] != 'mlp':
+        fwd['raw_mlp'] = dataset.forward_check(dr, k, lambda P: tc.predict_np(P, 0)[1])
     fwd['spearman'] = fwd['new_setups']['spearman']
     fwd['rule'] = 'spec 0c.8: new setups of the round only'
     actor = read_json(rdir(k) / 'actor.json')
-    w1 = read_json(ROOT / 'lists' / f'r{k}_w1.json')['jobs']
     claims = []
-    for sp in w1:
+    for sp in wave1['jobs']:
         if sp['name'] == 'r5_ft':
             continue
         from rlsetup.a2.labels import setup_key
@@ -536,7 +645,7 @@ def cmd_close(args):
                        'clean_rate': row['clean_rate'] if row else None, 'attempts': row['attempts'] if row else None,
                        'g_det': row['g_det'] if row else None, 'y_qss': row['y_qss'] if row else None,
                        'confirmed_y_drv': s['y_drv'] if s and s['n'] >= 3 else None})
-    stop_fwd = bool(np.isfinite(fwd['spearman']) and fwd['spearman'] <= 0)
+    stop_fwd = not forward_passed(fwd['spearman'])
     from rlsetup.a2.actor2 import next_radius
     r_next = next_radius(st['r'], improved)
     new_inc = ({'setup_key': best['setup_key'], 'name': best['name'], 'p': best['p']} if improved else inc)
@@ -562,6 +671,10 @@ def cmd_close(args):
 
 def cmd_loop(args):
     k = args.round
+    require_open_round(k)
+    require_round(args.last)
+    if k > args.last:
+        raise SystemExit(f'First round {k} is after last round {args.last}')
     while True:
         if not SMOKE:
             args.round = k
@@ -584,6 +697,10 @@ def cmd_loop(args):
 
 
 # --- tables for the write-up ------------------------------------------------------------------------------------------
+def format_metric(value, digits):
+    return 'n/a' if value is None or not math.isfinite(value) else f'{value:.{digits}f}'
+
+
 def cmd_report(args):
     """Markdown tables of every closed (or running) round -> stdout."""
     from rlsetup.a2 import dataset, setup_map
@@ -604,9 +721,11 @@ def cmd_report(args):
             print('| arm | drv R2 | drv Spearman [95% CI] | drv RMSE s | QSS R2 (all / actor region) |\n|---|---|---|---|---|')
             for a, v in cv['arms'].items():
                 d = v['drv']
-                qq = (f"{v['qss']['r2']:.3f} / {v['qss_actor_region']['r2']:.3f}" if 'qss' in v else '')
-                print(f"| {a} | {d['r2']:.2f} | {d['spearman']:.2f} [{d['spearman_ci'][0]:.2f}, {d['spearman_ci'][1]:.2f}] "
-                      f"| {d['rmse_s']:.2f} | {qq} |")
+                qq = (f"{format_metric(v['qss']['r2'], 3)} / {format_metric(v['qss_actor_region']['r2'], 3)}"
+                      if 'qss' in v else '')
+                low, high = (format_metric(x, 2) for x in d['spearman_ci'])
+                print(f"| {a} | {format_metric(d['r2'], 2)} | {format_metric(d['spearman'], 2)} [{low}, {high}] "
+                      f"| {format_metric(d['rmse_s'], 2)} | {qq} |")
         lst = ROOT / 'lists' / f'r{k}_w1.json'
         if not lst.exists():
             continue
@@ -635,8 +754,8 @@ def cmd_report(args):
                       f"{st['y_drv'] * C_s:+.2f} | {st['clean_rate']:.2f} | {st['all_reliable']} |")
         sm = read_json(rdir(k) / 'summary.json')
         if sm:
-            print(f"\nclose: best confirmed {sm['best_confirmed']}, gain {sm['gain_vs_incumbent_s']:.3f} s, threshold "
-                  f"{sm['threshold_s']:.3f} s, forward {sm['forward_cv']}, continue {sm['continue']}")
+            print(f"\nclose: best confirmed {sm['best_confirmed']}, gain {format_metric(sm['gain_vs_incumbent_s'], 3)} s, "
+                  f"threshold {format_metric(sm['threshold_s'], 3)} s, forward {sm['forward_cv']}, continue {sm['continue']}")
             best = sm['best_confirmed']
             if best:
                 st = next(s for s in stable.values() if s['name'] == best['name'] and s['group'] == best['group'])

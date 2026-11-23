@@ -229,3 +229,92 @@ Rows: 941 QSS, 44 driven (36 setups). Driven RMSE in s. QSS R2 is shown on all r
 - A failed QSS solve (lap above 1.2 x R5's) is dropped from the QSS rows.
 - Anchors and confirmed claims use "reliable" (7 clean in at most 30) as the clean-rate floor. No 8/10 floor.
 - Round-3 QSS batch: the planned sweeps around round 2's top 3 were already in the first batch. The batch was filled with moves around them to 100 new setups.
+
+## Follow-up to the round-3 stop
+
+The archived round-3 summary was reproduced from the job lists, stored
+lap results and saved critic. Only the 18 newly driven setups entered each
+round's rank check. Each setup contributed its mean over reliable seeds.
+Spearman was +0.463 in round 2 and −0.135 in round 3.
+
+### What the critic learned
+
+These retrospective checks use the same 18 setups per round. The nearest
+setup prediction uses the mean driven lap of the closest reliable setup
+from a prior round, using Euclidean distance in the normalized 15-knob
+space. The two critic outputs come from the saved models for each round.
+Their lap predictions use the R5 control mean available at training time.
+QSS times come from the logged setup-specific solves.
+
+| Score | Round 2 Spearman | Round 3 Spearman |
+|---|---:|---:|
+| Critic used for the proposals (twin 0) | +0.46 | −0.14 |
+| Second critic (twin 1) | +0.79 | +0.24 |
+| Mean of both critics | +0.64 | −0.04 |
+| Nearest previously driven setup | +0.81 | +0.51 |
+| Exact QSS lap time | +0.65 | −0.47 |
+
+Twin 0 predicted laps 1.55 s too fast on average in round 2 and 1.17 s
+too fast in round 3. The nearest previously driven setup was optimistic
+by 0.10 s and 0.08 s respectively. It assigned five of the six round-3
+perturbations the same prediction because their nearest measured setup
+was `lookup02`. It is a useful reference for judging a region, with
+little resolution within that group. The alternatives were scored after
+the fact on candidates selected by twin 0. Their numbers cannot
+establish how well they would select a new batch.
+
+The strong grouped validation scores describe ranking across a broader
+mix of setups. The forward scores show what happened on the candidates
+the optimizer actually proposed. The QSS head's grouped CV R² was 0.87
+and 0.85 on all rows and 0.98 and 0.99 outside the space-filling sample.
+The pilot used the latter scope as the recorded exception to B10.
+
+### Fresh comparison of `lookup02` and `pert4`
+
+Six follow-up jobs used the original 20k-step R5 fine-tune, checkpoint
+selection and 7-clean-lap scoring. Each setup ran on fine-tune seeds 12,
+13 and 14, which were unused in the pilot. The setup vectors, seeds and
+paired analysis were fixed before launch. The R5 checkpoint, simulator
+code version and critic bundle matched the archive.
+
+| Fine-tune seed | `lookup02` clean-lap mean | `pert4` clean-lap mean | `pert4` gain | Clean stochastic attempts, `lookup02` / `pert4` | Deterministic flying laps completed, `lookup02` / `pert4` |
+|---|---:|---:|---:|---:|---:|
+| 12 | 86.732 s | 86.499 s | 0.233 s | 7/7 / 7/7 | 5/5 / 0/5 |
+| 13 | 86.772 s | 86.305 s | 0.466 s | 7/7 / 7/7 | 5/5 / 5/5 |
+| 14 | 86.951 s | 86.463 s | 0.488 s | 7/7 / 7/9 | 5/5 / 4/5 |
+
+Mean paired gain was 0.396 s. The descriptive paired 95% Student-t
+interval was 0.044 to 0.748 s across three seeds. `pert4` was faster
+on completed stochastic laps for every pair. `lookup02` completed all
+three deterministic episodes and `pert4` completed one. The deterministic
+episode ends at a crash, so the flying-lap counts indicate how far each
+episode got. The two stochastic failures for `pert4` on seed 14 were
+off-track exits.
+
+The follow-up adds independent fine-tune seeds to the speed comparison
+and exposes the reliability tradeoff. The historical round-3 stop and
+incumbent are recorded as before. Selecting a reference setup for the
+next stage now depends on whether to prioritize the seven-clean-lap
+score or full deterministic episode completion.
+
+The frozen manifest, per-job provenance, results and analysis are under
+`runs/a2_pilot/followup_round3_pair/`. The manifest hash is
+`a3c7585a2b376000e05079375eb64e14e4fbe981b26bc77f59702cc8d317dba4`.
+
+### Runner corrections
+
+The runner now requires complete job results before selecting confirmation
+candidates or closing a round. A worker failure exits the acquisition
+command with the failed job IDs. Successful job results are available for
+a retry. The critic only publishes a checkpoint after passing the QSS
+gate. A rejected checkpoint from an older run blocks a retry until it is
+archived. New validation reports record the gate result for the actor
+region and for all QSS rows.
+
+The forward stop check requires a finite positive rank correlation on
+new setups, using the score that actually selected them. If the actor
+uses the three-feature baseline, its validation uses the learned
+held-out QSS predictions available to the actor at scoring time. The
+exact-QSS comparison remains in the report. Every acquisition entry
+point for a later round checks the previous round's continuation
+decision and the round cap.

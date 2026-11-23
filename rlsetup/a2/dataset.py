@@ -103,8 +103,11 @@ def forward_check(drows, k, predict):
             new.setdefault(r['setup_key'], []).append(r)
 
     def rho(P, y):
-        if len(y) < 3:
-            return {'n': len(y), 'spearman': math.nan}
-        return {'n': len(y), 'spearman': float(spearmanr(y, predict(np.asarray(P, float)))[0])}
+        score = math.nan
+        if len(y) >= 3 and np.isfinite(y).all() and np.ptp(y) > 0:
+            yh = predict(np.asarray(P, float))
+            if np.isfinite(yh).all() and np.ptp(yh) > 0:
+                score = float(spearmanr(y, yh)[0])
+        return {'n': len(y), 'spearman': score}
     return {'new_setups': rho([v[0]['p'] for v in new.values()], [np.mean([r['y_drv'] for r in v]) for v in new.values()]),
             'all_rows': rho([r['p'] for r in rk], [r['y_drv'] for r in rk])}
