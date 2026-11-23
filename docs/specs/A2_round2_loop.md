@@ -72,3 +72,6 @@ lookup, and where the proposals moved (knob by knob). Honest limits: one driver 
 
 ## 7. Open for Ibrahim (numbers, PROJECT_CONTEXT 11.8)
 QSS batch size (~300 proposed), driven setups per round (~20 proposed), number of rounds (3 proposed).
+
+## 0c. Ibrahim decision after round 2 (23 Nov 2026)
+8. The forward critic check of the stop rule (review B17) is judged on the new setups of the round only (not on R5 controls or re-seeded earlier setups, whose differences are seed noise). Round 2: Spearman +0.46 on 18 new setups, so the loop continues with round 3.
