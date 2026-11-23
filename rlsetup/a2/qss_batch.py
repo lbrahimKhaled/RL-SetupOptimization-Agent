@@ -10,7 +10,8 @@ Initial batch (round 2), p normalised in critic KNOB_ORDER, every point mapped o
   (d) every A1 delivered proposal (all styles x seeds, the projected outputs).
   (e) the top N_E unique real Barcelona setups of the C3 build by critic-1 q1 (as round-1 C2; infeasible -> next).
   (f) N_F uniform draws in the C3 bundle's round-E support box (infeasible -> redrawn).
-Per round k >= 2 (B6): (b) and (c) around that round's top 3 (by confirmed mean, else wave-1 y_drv), N_ROUND points.
+Per round k >= 3 (B6): (b) +-0.15 sweeps around the previous round's top 3 (by confirmed mean, else wave-1 y_drv)
+that are new, then (c) perturbations around them to N_ROUND points in total.
 Points are deduplicated by setup_key (physical knobs after the R5 snap). rng: numpy default_rng(SEED + round).
 """
 import hashlib
@@ -128,11 +129,13 @@ def initial_batch(base, snap, top5, clean, proposals_path):
 
 
 def round_batch(base, snap, top3, round_no, seen):
-    """B6: sweeps (+-0.15) and perturbations around the round's top 3; (tag, p) list."""
+    """B6: sweeps (+-0.15) around the round's top 3 that are not yet QSS-scored, then perturbations around them up
+    to N_ROUND points in total (sweeps already in an earlier batch do not count). (tag, p) list."""
     rng = np.random.default_rng(SEED + round_no)
     sw = [pt for tag, p in top3 for pt in sweeps(p, base, snap, tag, deltas=(-0.15, 0.15))]
-    pe, rej = perturb(top3, max(N_ROUND - len(sw), 0), base, snap, rng)
-    pts = dedupe([dict(p, part='b') for p in sw] + [dict(p, part='c') for p in pe], seen)
+    sw_new = dedupe([dict(p, part='b') for p in sw], seen)
+    pe, rej = perturb(top3, max(N_ROUND - len(sw_new), 0), base, snap, rng)
+    pts = dedupe(sw_new + [dict(p, part='c') for p in pe], seen)
     return pts, [p for p in sw if not p['feasible']] + rej
 
 

@@ -166,7 +166,18 @@ redrawn). 4 points have a failed QSS lap (136 s, 187 s, 309 s, 1.7e7 s) and are 
 - 13:20-13:22 QSS batch round 2 (8 processes).
 - 13:24-13:26 smoke of critic / propose / waves / close (short fine-tune, `round2/smoke`): plumbing OK.
 - 13:30 critic round 2 (67 s CV). 13:32 actor round 2. 13:32 loop launched (round 2 wave 1, 20 jobs).
-- 13:48 wave 1 done (20/20 labelled). 13:48-13:58 wave 2 (12 jobs). 13:58 round 2 closed: stop.
+- 13:48 wave 1 done (20/20 labelled). 13:48-13:58 wave 2 (12 jobs). 13:58 round 2 closed: stop (all-rows check).
+- 14:08 stop rule changed per spec 0c.8, round 2 re-closed: continue. Round-3 QSS batch rule fixed (R15).
+- 14:08 loop launched for rounds 3-4. 14:09 QSS batch r3 (100). 14:10 critic r3 (71 s), actor r3, wave 1 (20 jobs).
+- 14:26 r3 wave 1 done (20/20 labelled). 14:26-14:32 wave 2 (6 jobs). 14:32 round 3 closed: stop. Round 4 not run.
+
+## Round 3 result in brief
+- Best confirmed: pert4 (move of lookup02 at r 0.45), 3 seeds, -1.05 s vs R5 (control 87.57 s, 9 seeds), clean
+  0.93; pert3 -0.90 s; actor prop02 (from lookup04) -0.70 s. Incumbent lookup02 -0.82 s.
+- Proposals: claim -1.64 s, measured -0.19 s. Moves of lookup02: claim -1.43 s, measured -0.89 s.
+- Critic r3 CV (residual): driven rho 0.68 [0.50, 0.81], RMSE 0.85 s; QSS R2 0.85 all / 0.99 outside (f).
+- Stop: gain 0.225 s < threshold 0.326 s (sigma_drv 0.199 s, 30 dof) and forward check on the 18 new setups
+  rho -0.14 (all 26 rows +0.04, logged) -> stop after round 3; incumbent stays lookup02.
 
 ## Round 2 result in brief
 - Best confirmed: lookup02 (C2 real game setup), 3 seeds, -0.82 s vs the R5 control (87.56 s, 7 seeds), clean rate
@@ -175,12 +186,11 @@ redrawn). 4 points have a failed QSS lap (136 s, 187 s, 309 s, 1.7e7 s) and are 
   anchor). Perturbations of R5 (6): claim -0.84 s, measured +0.26 s.
 - Critic round 2 CV (residual arm): driven rho 0.81 [0.62, 0.91], RMSE 1.15 s; QSS R2 0.87 all / 0.98 outside (f);
   beats the 3-number baseline (RMSE 3.19 s) and the GP (2.18 s).
-- Stop: improvement test passed (0.82 s > 0.349 s; incumbent -> lookup02, next r 0.45) but forward CV of the round-2
-  critic on all 32 labelled round-2 rows rho -0.05 <= 0 -> stop after round 2 (B17).
-- OPEN for Ibrahim: on the 18 new setups only, forward rho 0.46 [-0.01, 0.83] (rows: 0.34, n 24). Under that
-  reading the loop continues; round 3 is ready (`loop --round 3`: QSS batch around the top 3, critic, actor from
-  incumbent lookup02 at r 0.45, controls seeds 7-8).
-- Tests: `tests/test_a2_round2.py` + `tests/test_a2_pilot.py` 25 passed in 5.3 s. Full suite: 874 passed, 20
+- Stop rule: improvement test passed (0.82 s > 0.349 s; incumbent -> lookup02, next r 0.45). Forward critic check:
+  first run on all 32 labelled round-2 rows, rho -0.05 -> stop (kept as `round2/summary_rule_b9_all_rows.json`).
+  Ibrahim decided (spec 0c.8) that the check uses the round's new setups only: 18 setups, rho +0.46 -> continue.
+  `close` now decides on `dataset.forward_check(...)['new_setups']` and logs `all_rows`; round 2 re-closed.
+- Tests: `tests/test_a2_round2.py` + `tests/test_a2_pilot.py` 26 passed in 5.1 s (incl. the new-setups forward check). Full suite: 874 passed, 20
   skipped, 4 failed in `tests/test_r4_scratch.py` (the r6_scratch configs are not in that test's expected set, and
   an actor_lr expectation) - driving code this stage did not touch.
 
@@ -211,7 +221,10 @@ R11. Confirmation seeds: the round's pool seeds not yet used by that setup, then
 R12. Stop rule: confirmed = >= 3 seeds, all reliable; the candidate is the best confirmed setup among this round's
     wave-2 picks, compared with the incumbent's current mean (R5 = 0 % by definition). Forward CV (critic of
     round k on round k's rows) is computed from round 2 on and its "Spearman <= 0 -> stop" is applied from round 2,
-    on ALL labelled round-k rows (literal B9). This decided the stop; the new-setups-only value is logged (OPEN).
+    on the round's new setups (spec 0c.8: one point per setup first driven in round k, mean over its reliable
+    round-k seeds; R5 controls and re-seeded earlier setups excluded). The all-rows number is logged.
+R15. Per-round QSS batch (B6): the +-0.15 sweeps around round 2's top 3 were all already in the round-2 batch, so
+    the first build had 10 points; the rule now fills with perturbations to 100 new points (rebuilt before it ran).
 R14. Round provenance: `round2/provenance.json` was written after the round closed; the a2 code digest equals the
     one in every round-2 job's provenance (5d1e4f6e3f5dbae8).
 R13. Critic hyperparameters (lr, weight decays, step grid, ridge alpha) and actor lr / steps are PLACEHOLDERs;

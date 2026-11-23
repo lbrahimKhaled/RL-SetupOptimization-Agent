@@ -86,3 +86,25 @@ def setup_table(drows):
                     'g_det': float(np.nanmean([r['g_det'] for r in rs])) if any(np.isfinite(r['g_det']) for r in rs)
                     else math.nan, 'y_qss': rs[0]['y_qss'], 'rounds': sorted({r['round'] for r in rs})})
     return out
+
+
+def forward_check(drows, k, predict):
+    """Forward critic check of the stop rule (review B17 as decided in spec §0c.8). predict(P (n, 15)) -> y_drv_hat (n,)
+    of the critic used for round k (trained on rounds < k). Returns
+    {'new_setups': {n, spearman}  -- the decision number: one point per setup first driven in round k (not the R5
+     control, not a setup driven in an earlier round), mean y_drv over its reliable round-k seeds,
+     'all_rows': {n, spearman}    -- every reliable round-k row (logged only)}."""
+    from scipy.stats import spearmanr
+    earlier = {r['setup_key'] for r in drows if r['round'] < k}
+    rk = [r for r in drows if r['round'] == k and r['reliable']]
+    new = {}
+    for r in rk:
+        if r['setup_key'] not in earlier and not r['is_control']:
+            new.setdefault(r['setup_key'], []).append(r)
+
+    def rho(P, y):
+        if len(y) < 3:
+            return {'n': len(y), 'spearman': math.nan}
+        return {'n': len(y), 'spearman': float(spearmanr(y, predict(np.asarray(P, float)))[0])}
+    return {'new_setups': rho([v[0]['p'] for v in new.values()], [np.mean([r['y_drv'] for r in v]) for v in new.values()]),
+            'all_rows': rho([r['p'] for r in rk], [r['y_drv'] for r in rk])}

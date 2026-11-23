@@ -497,7 +497,6 @@ def confirmed(stable, n_min=3):
 
 def cmd_close(args):
     from rlsetup.a2 import dataset
-    from scipy.stats import spearmanr
     k = args.round
     dr, qr, summ = load_data(k)
     stable = dataset.setup_table(dr)
@@ -514,15 +513,12 @@ def cmd_close(args):
     best = min(conf, key=lambda s: s['y_drv']) if conf else None
     gain_s = (inc_row['y_drv'] - best['y_drv']) * C_s / 100. if best else math.nan
     improved = bool(best is not None and gain_s > thr_s)
-    # forward CV (B9): the critic used for round k (trained on rounds < k) on round k's labelled rows
+    # forward critic check (B9 / B17 as decided in spec 0c.8): the critic used for round k (trained on rounds < k),
+    # judged on the setups new in round k (per-setup means); the all-rows number is logged only
     tc, meta = load_critic(k)
-    rk = [r for r in dr if r['round'] == k and r['reliable']]
-    fwd = {}
-    if len(rk) > 2:
-        _, yh = tc.predict_np(np.array([r['p'] for r in rk]), 0)
-        y = np.array([r['y_drv'] for r in rk])
-        fwd = {'n': len(rk), 'spearman': float(spearmanr(y, yh)[0]),
-               'rmse_s': float(np.sqrt(np.mean((y - yh) ** 2)) * C_s / 100.)}
+    fwd = dataset.forward_check(dr, k, lambda P: tc.predict_np(P, 0)[1])
+    fwd['spearman'] = fwd['new_setups']['spearman']
+    fwd['rule'] = 'spec 0c.8: new setups of the round only'
     actor = read_json(rdir(k) / 'actor.json')
     w1 = read_json(ROOT / 'lists' / f'r{k}_w1.json')['jobs']
     claims = []
@@ -540,7 +536,7 @@ def cmd_close(args):
                        'clean_rate': row['clean_rate'] if row else None, 'attempts': row['attempts'] if row else None,
                        'g_det': row['g_det'] if row else None, 'y_qss': row['y_qss'] if row else None,
                        'confirmed_y_drv': s['y_drv'] if s and s['n'] >= 3 else None})
-    stop_fwd = bool(fwd and fwd['spearman'] <= 0)
+    stop_fwd = bool(np.isfinite(fwd['spearman']) and fwd['spearman'] <= 0)
     from rlsetup.a2.actor2 import next_radius
     r_next = next_radius(st['r'], improved)
     new_inc = ({'setup_key': best['setup_key'], 'name': best['name'], 'p': best['p']} if improved else inc)

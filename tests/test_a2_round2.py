@@ -152,3 +152,17 @@ def test_optimise_moves_toward_better_score_within_bc():
     assert np.all(np.abs(P[0, 1:]) < .05)
     P2 = actor2.optimise(Lin(), a.copy(), a, actor2.lam_of(.5, .3, G), 1e9, cfg)
     assert abs(P2[0, 0] - .15) < .03
+
+
+def test_forward_check_uses_new_setups_only():
+    from rlsetup.a2.dataset import forward_check
+
+    def r(key, rnd, y, p0, control=False, reliable=True):
+        return {'setup_key': key, 'round': rnd, 'y_drv': y, 'p': [p0] + [0.] * 14, 'is_control': control,
+                'reliable': reliable}
+    rows = [r('r5', 1, 0., 0., True), r('old', 1, -1., 5.),
+            r('r5', 2, .3, 0., True), r('r5', 2, -.3, 0., True), r('old', 2, 2., 5.), r('old', 2, -2., 5.),
+            r('a', 2, -.5, 1.), r('a', 2, -.7, 1.), r('b', 2, 0., 2.), r('c', 2, .5, 3.), r('d', 2, 9., 4., reliable=False)]
+    out = forward_check(rows, 2, lambda P: P[:, 0])      # predicts y = p0: increasing with p0, as are a < b < c
+    assert out['new_setups'] == {'n': 3, 'spearman': 1.}
+    assert out['all_rows']['n'] == 8 and out['all_rows']['spearman'] < 1.
