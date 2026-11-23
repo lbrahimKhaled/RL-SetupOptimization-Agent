@@ -99,6 +99,22 @@ def policy_digest(policy):
     return h.hexdigest()
 
 
+def stochastic_laps(model, env, e):
+    """Stochastic 1-lap episodes, seeds e.stochastic_seed0, +1, ...: exactly e.stochastic_laps of them (round 1), or
+    (e.sto_until_clean > 0, round 2) until that many are clean or e.sto_max episodes were run."""
+    sto, s = [], e.stochastic_seed0
+    while True:
+        if e.sto_until_clean > 0:
+            if sum(x['clean'] for x in sto) >= e.sto_until_clean or len(sto) >= e.sto_max:
+                break
+        elif len(sto) >= e.stochastic_laps:
+            break
+        ep, _ = run_episode(model, env, deterministic=False, seed=s, n_laps=1)
+        sto.append(dict(ep, seed=s))
+        s += 1
+    return sto
+
+
 # --- the job -----------------------------------------------------------------------------------------------------
 class Context:
     """Everything shared by the jobs of one process: R5 config, track, reference line, R5 profile / table, starts."""
@@ -264,10 +280,7 @@ def run_job(spec, a2cfg, out, ctx=None, log=print):
     k = pick([c['select'] for c in cands]) if spec['finetune'] else 0
     kept = cands[k]
     em.policy.load_state_dict(snaps[kept['step']] if spec['finetune'] else r5_policy)
-    sto = []
-    for s in range(e.stochastic_seed0, e.stochastic_seed0 + e.stochastic_laps):
-        ep, _ = run_episode(em, sto_env, deterministic=False, seed=s, n_laps=1)
-        sto.append(dict(ep, seed=s))
+    sto = stochastic_laps(em, sto_env, e)
     clean_laps = [x['lap_times_s'][0] for x in sto if x['clean']]
     rep = kept['report']
     tr = kept['trace']

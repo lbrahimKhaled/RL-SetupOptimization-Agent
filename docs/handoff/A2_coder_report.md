@@ -113,3 +113,106 @@ So no gate condition fires and C2-C4 were launched (11:35 UTC). Risks for the ro
     seeds 3 and 4 are clean5.
 14. `rlsetup/a2/joblist.py` was edited after the C0 / C2-C4 lists were written (C1 only: flatten the delivery's p).
     The lists record the code digest at their creation.
+
+---
+
+# A2 round 2: coder report (live)
+
+Spec `docs/specs/A2_round2_loop.md` (section 0 and 0b binding) with the review amendments B1-B18 of
+`docs/specs/A2_round2_review.md` (overridden by 0b.7 for the label). Everything is written under
+`runs/a2_pilot/round2/`; the round-1 job folders only gain a `label7.json`. Results write-up: `docs/results/a2_round2.md`.
+
+## Code (round 2)
+- `rlsetup/a2/config.py`: `EvalConfig.sto_until_clean` / `sto_max` (0 = round-1 behaviour, unchanged).
+- `rlsetup/a2/job.py`: `stochastic_laps()` (round 1: exactly 10 seeds; round 2: seeds 0, 1, ... until 7 clean, at
+  most 30).
+- `rlsetup/a2/labels.py`: 0b.7 label (first 7 clean stochastic laps in seed order, cap 30, unreliable flag), control
+  mean over fine-tuned R5 seeds, y_drv / g_det / y_qss, sigma_drv (pooled over replicated setups).
+- `rlsetup/a2/rescore.py`: re-score one finished job from its stored kept checkpoint (digest checked against the one
+  the job logged); extra seeds continue after the stored ones.
+- `rlsetup/a2/dataset.py`: driven rows and QSS rows rebuilt from stored files; per-setup table.
+- `rlsetup/a2/qss_batch.py`: QSS batch by rule (B5 a-f, B6 per round), hashed.
+- `rlsetup/a2/critic2.py`: two-head critic (residual head, B7), twins on group bootstraps (B8), grouped 5-fold CV
+  of all arms and baselines incl. the 3-number baseline and a numpy/scipy GP with ARD (B9), B10 gate.
+- `rlsetup/a2/actor2.py`: anchored per-anchor gradient ascent, trust-region projection + A1 D8 bisection,
+  alpha rule, dedupe, incumbent perturbations, claims / twin gap / projection logging (B11-B14).
+- `scripts/a2_round2.py`: b18, rescore, qss-list / qss-run, data, critic, propose, wave2, close, loop.
+- Tests: `tests/test_a2_round2.py` (11, pure parts + one actor-package test).
+
+How to run: `PYTHONPATH=<ocd_first_lap-f1>:. .venv/bin/python scripts/a2_round2.py loop --round 2 --last 4`
+(smoke: `--smoke`, writes `runs/a2_pilot/round2/smoke`).
+
+## B18 (8 processes): passed
+8 round-1 jobs re-run at cap 8 (R5 seeds 3 and 4, aero 0.60 seeds 0 and 1, a0_median, a1_person3, lookup04,
+rake down). Kept J, laps, selection, reporting and stochastic episodes, both snapshot policy hashes and the
+fine-tune records are bit-identical to round 1 (wall times excluded). Round 2 runs at 8 processes.
+
+## Round-1 re-score (0b.7, B3)
+52 jobs (the A4 repeat dropped); every kept checkpoint was stored (none missing), and each loaded checkpoint's digest
+matched the one logged in round 1. 17 jobs needed extra seeds (seed 10 upward; seed 0 of a re-loaded checkpoint
+reproduces the stored episode bit for bit). Result: 44 of 51 fine-tuned jobs reliable; unreliable (fewer than 7
+clean in 30): random 1-5 (0, 3, 0, 0, 0 clean) and persons a2_person5 (5) and a3_person3 (4).
+Control (5 R5 seeds) 87.539 s; sigma_drv 0.150 s (8 dof: R5 x5, aero 0.40 x3, aero 0.60 x3).
+
+## QSS batch round 2 (B5)
+937 unique feasible points, hash c2d856442c2b4c75: (a) 47 of 60 R5 sweeps feasible, (b) 250 of 300 sweeps around
+round-1 top 5 (lookup04, lookup02, lookup08, a0_median, lookup05), (c) 300 perturbations (2,365 infeasible
+draws redrawn), (d) 40 A1 proposals, (e) top 100 real Barcelona setups by q1, (f) 200 support-box draws (65
+redrawn). 4 points have a failed QSS lap (136 s, 187 s, 309 s, 1.7e7 s) and are left out. 8 processes, 2 min.
+
+## Launch log (UTC, 23 Nov)
+- 13:08 B18 (8 jobs, cap 8) -> 13:14 all identical.
+- 13:15-13:16 re-score (8 processes).
+- 13:20-13:22 QSS batch round 2 (8 processes).
+- 13:24-13:26 smoke of critic / propose / waves / close (short fine-tune, `round2/smoke`): plumbing OK.
+- 13:30 critic round 2 (67 s CV). 13:32 actor round 2. 13:32 loop launched (round 2 wave 1, 20 jobs).
+- 13:48 wave 1 done (20/20 labelled). 13:48-13:58 wave 2 (12 jobs). 13:58 round 2 closed: stop.
+
+## Round 2 result in brief
+- Best confirmed: lookup02 (C2 real game setup), 3 seeds, -0.82 s vs the R5 control (87.56 s, 7 seeds), clean rate
+  1.00; lookup04 -0.67 s, lookup08 -0.52 s. Threshold 2 sigma sqrt(2/3) = 0.349 s (sigma_drv 0.214 s, 22 dof).
+- Actor proposals (12): claim -1.90 s mean, measured -0.22 s; confirmed top 3 -0.32, -0.27, -0.12 s (none beats its
+  anchor). Perturbations of R5 (6): claim -0.84 s, measured +0.26 s.
+- Critic round 2 CV (residual arm): driven rho 0.81 [0.62, 0.91], RMSE 1.15 s; QSS R2 0.87 all / 0.98 outside (f);
+  beats the 3-number baseline (RMSE 3.19 s) and the GP (2.18 s).
+- Stop: improvement test passed (0.82 s > 0.349 s; incumbent -> lookup02, next r 0.45) but forward CV of the round-2
+  critic on all 32 labelled round-2 rows rho -0.05 <= 0 -> stop after round 2 (B17).
+- OPEN for Ibrahim: on the 18 new setups only, forward rho 0.46 [-0.01, 0.83] (rows: 0.34, n 24). Under that
+  reading the loop continues; round 3 is ready (`loop --round 3`: QSS batch around the top 3, critic, actor from
+  incumbent lookup02 at r 0.45, controls seeds 7-8).
+- Tests: `tests/test_a2_round2.py` + `tests/test_a2_pilot.py` 25 passed in 5.3 s. Full suite: 874 passed, 20
+  skipped, 4 failed in `tests/test_r4_scratch.py` (the r6_scratch configs are not in that test's expected set, and
+  an actor_lr expectation) - driving code this stage did not touch.
+
+## Deviations and interpretations (round 2; all flagged)
+R1. Label seed order: the 7 clean laps are the first 7 clean in seed order 0, 1, 2, ...; attempts = index of the
+    7th clean + 1. Round-1 jobs keep their stored seeds 0-9 and continue at seed 10.
+R2. The frozen R5 job is not a training row and not the control (B4); the A4 repeat is dropped (B3).
+R3. Clean-rate floor: 0b.7 replaced the review's Q1 proposal, so "passes the floor" = reliable (7 clean in at most
+    30) for anchors, wave-2 picks and confirmed claims. No 8/10 floor is applied; clean rates are logged everywhere.
+R4. QSS failures: a QSS lap above 1.2 x R5's (about 102 s) is treated as a failed QSS solve and left out of the QSS
+    rows (PLACEHOLDER factor; 4 points).
+R5. B10 gate scope. On all QSS rows the QSS head's CV R2 is 0.87; the error sits entirely in the 197 space-filling
+    points (f) (R2 without them 0.994; bodies of 2x128 and 2x256 and 8,000 steps do not help: 0.86-0.88). So the
+    body is not too small; (f) is sparse random setups far from where the actor goes (B5's own argument). The gate
+    is applied to the QSS rows outside (f) (0.981 in round 2); both numbers are logged every round.
+R6. Actor lambda. B13's literal "D4 (score / detached std) x alpha" puts every alpha in {0.5, 1, 2.5, 5} 2.2-2.4
+    from its anchor (r 0.3; even alpha 0.005 ends 0.33 away). Implemented the A1-review A1 calibration instead,
+    lam = alpha r / (7.5 G), G = median |grad s| over anchors and trust-region samples: the only form in which B13's
+    "with r in place of D*" means something. Round 2: alphas 0.5 and 1 pass, alpha 1 used, median distance 0.21.
+R7. Actor parametrisation: p optimised directly (Adam, clamped to [-1, 1]); tanh stalls because A1 outputs sit on
+    box edges. Init = A1 delivered median-style output of A1 seed 0 / 1 (spec 4), BC to one anchor (B13).
+R8. Dedupe (B13, distance >= 0.1) is applied among proposals and against every measured setup.
+R9. Projection set = the anchors plus the fill-in setups that were optimised (top 25 % + next 12 by y_drv).
+R10. Incumbent perturbations: 512 draws on the sphere of radius r around the incumbent (R5 in round 2), feasible
+    ones ranked by twin 0; 6 kept with the same dedupe.
+R11. Confirmation seeds: the round's pool seeds not yet used by that setup, then 11, 12, ... Round 2 also brings
+    round-1's top 3 (lookup04, lookup02, lookup08) to 3 seeds (B16).
+R12. Stop rule: confirmed = >= 3 seeds, all reliable; the candidate is the best confirmed setup among this round's
+    wave-2 picks, compared with the incumbent's current mean (R5 = 0 % by definition). Forward CV (critic of
+    round k on round k's rows) is computed from round 2 on and its "Spearman <= 0 -> stop" is applied from round 2,
+    on ALL labelled round-k rows (literal B9). This decided the stop; the new-setups-only value is logged (OPEN).
+R14. Round provenance: `round2/provenance.json` was written after the round closed; the a2 code digest equals the
+    one in every round-2 job's provenance (5d1e4f6e3f5dbae8).
+R13. Critic hyperparameters (lr, weight decays, step grid, ridge alpha) and actor lr / steps are PLACEHOLDERs;
+    w_drv and steps are picked on the same CV that reports the metrics (slightly optimistic).

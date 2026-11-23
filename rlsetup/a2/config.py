@@ -50,6 +50,9 @@ class EvalConfig:
     stochastic_laps: int = 10                 # 1-lap episodes, torch / reset seeds 0..9 (decision 0.2)
     stochastic_seed0: int = 0
     det_seed: int = 0                         # reset seed of the deterministic episodes (no randomness used)
+    sto_until_clean: int = 0                  # round 2 (spec §0b.7): > 0 = run seeds seed0, seed0 + 1, ... until this many are
+                                              # clean, at most sto_max attempts (0 = round 1: exactly stochastic_laps seeds)
+    sto_max: int = 30
 
 
 @dataclass(frozen=True)
