@@ -372,7 +372,9 @@ def test_offline_warmup_mc_uses_the_terms(tmp_path, monkeypatch):
 
 # --- actor lr from the unfreeze (docs/specs/R4_scratch_review.md B1) ------------------------------------------
 BC_PRESETS = sorted(name for name, make in PRESETS.items() if make().agent.init_mode == 'bc')
-LR_PRESETS = {'f1_r4_scratch', 'bcn_f1_r4', 'bcn_f1_r4_w4', 'bcn_f1_r4_retry', 'bcn_f1_r5'}   # bcn_f1_r4(_w4) = f1_r4_scratch on Barcelona (inherits warm.actor_lr)
+# The Barcelona scratch presets inherit warm.actor_lr through R4 and R5, including R6 scratch and its smoke.
+LR_PRESETS = {'f1_r4_scratch', 'bcn_f1_r4', 'bcn_f1_r4_w4', 'bcn_f1_r4_retry', 'bcn_f1_r5',
+              'bcn_f1_r6_scratch', 'bcn_f1_r6_scratch_smoke'}
 
 
 def staged(name, tmp_path):
@@ -394,7 +396,7 @@ def lr_after_train(model):
     return model.actor.optimizer.param_groups[0]['lr'], model.critic.optimizer.param_groups[0]['lr']
 
 
-def test_only_the_new_preset_sets_an_actor_lr_on_the_bc_path():
+def test_only_the_expected_presets_set_an_actor_lr_on_the_bc_path():
     assert 'f1_best_w35' in BC_PRESETS and len(BC_PRESETS) >= 9
     assert {n for n in BC_PRESETS if PRESETS[n]().warm.actor_lr is not None} == LR_PRESETS
 
