@@ -1,6 +1,6 @@
 """A2 pilot runner (docs/specs/A2_ocd_pilot.md + A2_review.md). Needs the sf70h_f1 car:
 
-    PYTHONPATH=/Users/ibrahimkhaled/Desktop/RESEARCH/ocd_first_lap-f1:. .venv/bin/python scripts/a2_pilot.py CMD ...
+    PYTHONPATH=<ocd_first_lap-f1>:. .venv/bin/python scripts/a2_pilot.py CMD ...
 
     list-c0      [--smoke]                       write <root>/lists/c0.json (13 jobs, A11 + the A4 repeat)
     list-round1                                  write <root>/lists/round1_c234.json (C2, C3, C4; frozen + hashed)

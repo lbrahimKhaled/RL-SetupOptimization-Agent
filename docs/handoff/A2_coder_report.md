@@ -17,7 +17,7 @@ binding amendments A1-A18 of `docs/specs/A2_review.md`. Results write-up: `docs/
 - `rlsetup/a2/analysis.py`, `scripts/a2_analyse.py` analysis (A9, A10, A15-A17).
 - `scripts/a2_pilot.py` runner (lists, run pool, single job, status). Tests: `tests/test_a2_pilot.py`.
 
-How to run: `PYTHONPATH=/Users/ibrahimkhaled/Desktop/RESEARCH/ocd_first_lap-f1:. .venv/bin/python scripts/a2_pilot.py ...`
+How to run: `PYTHONPATH=<ocd_first_lap-f1>:. .venv/bin/python scripts/a2_pilot.py ...`
 (commands in the script docstring).
 
 ## C0 summary and A18 gate (23 Nov, 11:35 UTC)

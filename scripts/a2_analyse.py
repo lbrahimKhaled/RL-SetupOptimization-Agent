@@ -1,7 +1,7 @@
 """A2 round-1 analysis (spec §4, review A9, A10, A15-A17): reads the job results of the given lists, writes
 <root>/analysis.json and prints Markdown tables (the write-up in docs/results/a2_pilot.md is made from them).
 
-    PYTHONPATH=/Users/ibrahimkhaled/Desktop/RESEARCH/ocd_first_lap-f1:. .venv/bin/python scripts/a2_analyse.py \
+    PYTHONPATH=<ocd_first_lap-f1>:. .venv/bin/python scripts/a2_analyse.py \
         --list runs/a2_pilot/lists/c0.json --list runs/a2_pilot/lists/round1_c234.json [--list .../round1_c1.json]
 """
 import argparse

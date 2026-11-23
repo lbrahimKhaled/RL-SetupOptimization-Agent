@@ -1,7 +1,7 @@
 """A2 pilot scorer (rlsetup/a2): setup mapping, feasibility gate, per-setup tables with R5's corner topology,
 alpha frozen in the fine-tune, J labelling, job ids. Needs the sf70h_f1 car (ocd_first_lap-f1 worktree on
 PYTHONPATH) and the actor-a1 worktree (critic knobs); skipped otherwise.
-Run: PYTHONPATH=/Users/ibrahimkhaled/Desktop/RESEARCH/ocd_first_lap-f1:. .venv/bin/python -m pytest -q tests/test_a2_pilot.py
+Run: PYTHONPATH=<ocd_first_lap-f1>:. .venv/bin/python -m pytest -q tests/test_a2_pilot.py
 """
 import json
 import math

@@ -5,11 +5,12 @@ spec says to keep ("the R5 training config with the new setup and profile").
 Units: env steps = decisions (25 Hz, 4 envs count 4 per vector step); distances [m] on Track.path; speeds [m/s].
 """
 from dataclasses import dataclass, field, asdict
+import os
 from pathlib import Path
 from ..provenance import REPO_ROOT
 
-ACTOR_WORKTREE = Path('/Users/ibrahimkhaled/Documents/RL-SetupOptimization-Agent-actor')   # branch actor-a1, read-only
-OCD_F1_WORKTREE = Path('/Users/ibrahimkhaled/Desktop/RESEARCH/ocd_first_lap-f1')            # car sf70h_f1
+ACTOR_WORKTREE = Path(os.environ.get('A2_ACTOR_WORKTREE', REPO_ROOT.parent / 'RL-SetupOptimization-Agent-actor'))   # branch actor-a1, read-only
+OCD_F1_WORKTREE = Path(os.environ.get('A2_OCD_F1_WORKTREE', Path.home() / 'Desktop/RESEARCH/ocd_first_lap-f1'))            # car sf70h_f1
 R5_MODEL_DIR = REPO_ROOT / 'models_main/bcn_f1_r5_step7000k/seed0'                          # read-only
 CRITIC_BUNDLE = REPO_ROOT / 'runs/critic_c3/bundles_20261122_final/T0_E_critic1.pt'          # C3 critic 1, T0|E
 C3_DATA_DIR = REPO_ROOT / 'runs/critic_c3/data/20261122_141106Z'                             # the bundle's build
