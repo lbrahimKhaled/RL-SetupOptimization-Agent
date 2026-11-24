@@ -318,3 +318,130 @@ held-out QSS predictions available to the actor at scoring time. The
 exact-QSS comparison remains in the report. Every acquisition entry
 point for a later round checks the previous round's continuation
 decision and the round cap.
+
+## Matched R5 and R6b actor benchmarks
+
+The benchmark drove four frozen setup vectors on fine-tune seeds 12–14.
+The vectors were the reliable R5 reference `lookup02`, its quick local
+perturbation `pert4`, the median-context output of the saved A1 network
+(seed 0), and `prop02`, the best confirmed historical round-3 gradient
+proposal. Each setup used the same evaluator within its driver. The
+driver checkpoint, native throttle map, empty replay buffer, 20k-step
+fine-tune, separate snapshot-selection episode and 7-clean-in-30
+scoring rule were pinned. R5 control results for these seeds were reused
+after verifying their protocol and checkpoint provenance.
+
+| Driver | Setup | Mean of seven-clean-lap labels | Clean stochastic attempts | Full deterministic runs |
+|---|---|---:|---:|---:|
+| R5 | lookup02 | 86.818 s | 21/21 | 3/3 |
+| R5 | pert4 | 86.422 s | 21/23 | 1/3 |
+| R5 | A1 median seed 0 | 87.654 s | 21/25 | 3/3 |
+| R5 | round-3 prop02 | 86.970 s | 21/22 | 1/3 |
+| R6b | lookup02 | 86.569 s | 21/31 | 1/3 |
+| R6b | pert4 | 86.197 s | 21/29 | 3/3 |
+| R6b | A1 median seed 0 | 86.656 s | 21/21 | 1/3 |
+| R6b | round-3 prop02 | 86.684 s | 21/26 | 1/3 |
+
+R6b used the pinned `best_aided.zip` (+1M continuation) and the saved
+throttle remap. On R6b, `pert4` averaged 0.372 s quicker than
+`lookup02` and completed all three deterministic runs. The original A1
+and historical gradient proposals both averaged slower than each
+reference. In R5, restricting the pace analysis to stochastic evaluation
+seeds on which both setups finished gave similar deltas. In R6b, the
+alternate +3.6M checkpoint had faster frozen clean laps on both references
+and completed zero flying laps in each deterministic trial. All
+fine-tuned R6b labels above use the same primary checkpoint.
+
+### Local R6b search and residual actor
+
+A fixed ten-setup screen used fine-tune seed 12. The batch sampled the
+line from `lookup02` through `pert4` and changed brake bias, aero level,
+rake or front toe around `pert4`. The 1.4× extrapolation led the
+single-seed pace screen at 86.045 s and went off track before a
+deterministic flying lap. The 1.2× extrapolation scored 86.078 s and
+finished the deterministic episode. Both advanced to fresh-seed
+confirmation.
+
+The saved A1 network's game-data output bounds exclude `pert4` in front
+toe and front camber. The local adapter freezes the A1 hidden layers and
+starts a new 15-output residual head at `pert4`. Its full normalized
+displacement is bounded by 0.15. The head gets gradients from a local
+model of driven lap time and a penalty that reaches 0.20 s at the
+radius. Local fitting reduces the distance between training and
+acquisition candidates. Bounding and checking the output limits the
+optimization of unmeasured configurations. [Eriksson et al., TuRBO](https://proceedings.neurips.cc/paper_files/paper/2019/hash/6c990b7aca7bc7058f5e98ea909e924b-Abstract.html)
+[Trabucco et al., Conservative Objective Models](https://proceedings.mlr.press/v139/trabucco21a.html)
+
+| Local leave-one-setup-out method | RMSE | Spearman |
+|---|---:|---:|
+| Linear ridge | 0.131 s | +0.839 |
+| RBF ridge | 0.161 s | +0.727 |
+| Ridge on the known setup direction | 0.133 s | +0.713 |
+| Nearest setup | 0.221 s | +0.392 |
+| Constant | 0.213 s | — |
+
+These folds share one fine-tune seed, so they screen local model fit.
+The first unconstrained optimizer output was feasible and 0.110 from its
+nearest measured setup, outside the 0.10 support gate. Retraining with a
+distance penalty and keeping a checkpoint inside the original gate gave
+a feasible candidate 0.0998 from its nearest measured setup. Its fitted
+pace prediction was 85.904 s against 86.293 s at the anchor. The saved
+head reproduces the candidate in a forward pass. These are weights for a
+single Barcelona context.
+
+The R6b screen exposed a fine-tune stability issue. Fourteen of the 22
+10k snapshots finished the deterministic reporting episode, compared
+with three of the 22 20k snapshots. Fifteen of the 17 zero-flying-lap
+reports at 20k ended near 1,060 m. Replaying both saved snapshots for
+`pert4` on fine-tune seed 12 reproduced the full run at 10k and the
+off-track termination at 1,058.4 m at 20k. The established separate
+selection episode chose 10k for this job. The raw audit is stored in
+`r6b/snapshot_trace_audit.json`.
+
+To reproduce the local forward pass from the saved weights, use the A2
+simulator worktree on `PYTHONPATH` and point `A2_ACTOR_WORKTREE` to the
+A1 actor worktree:
+
+```sh
+.venv/bin/python scripts/a2_local_actor.py --infer \
+    runs/a2_pilot/a2_finalize/local_actor_supported/local_actor.pt
+```
+
+### Fresh R6b held-out results
+
+All 18 jobs on fine-tune seeds 15–17 completed. The actor weights and
+setup vectors were fixed before these results were available. The
+seven-clean-lap mean is averaged across the three fine-tune seeds.
+
+| Setup | Clean-lap mean | Clean stochastic attempts | Full deterministic runs |
+|---|---:|---:|---:|
+| Direct search, 1.4× toward pert4 | 86.255 s | 21/21 | 3/3 |
+| Trained residual actor | 86.258 s | 21/21 | 3/3 |
+| pert4 | 86.300 s | 21/28 | 3/3 |
+| Direct search, 1.2× toward pert4 | 86.370 s | 21/22 | 3/3 |
+| Original A1 actor | 86.774 s | 21/28 | 3/3 |
+| lookup02 | 86.794 s | 21/21 | 3/3 |
+
+Positive values below favor the trained residual actor. Intervals are
+paired Student-t intervals over the three fine-tune seeds.
+
+| Reference | Mean gain | 95% interval |
+|---|---:|---:|
+| Original A1 actor | +0.517 s | +0.314 to +0.720 s |
+| lookup02 | +0.536 s | +0.178 to +0.894 s |
+| pert4 | +0.042 s | −0.123 to +0.207 s |
+| Best direct search, 1.4× | −0.003 s | −0.429 to +0.424 s |
+
+The residual actor cleared the 0.33 s historical improvement margin
+against A1 and lookup02. It matched the strongest direct-search proposal
+on observed pace and completion. The experiment resolves a gain from
+the original network output and leaves any advantage over direct search
+unresolved. The final actor is qualified for this Barcelona/R6b context.
+The direct candidate remains the benchmark for comparison.
+
+The benchmark, screen and held-out raw results are under
+`runs/a2_pilot/a2_finalize/`, with paired outcomes in
+`r6b_holdout/summary.json` and trained weights in
+`local_actor_supported/local_actor.pt`. The focused test suite passed
+44 tests, including legacy manifests, saved-driver loading, local
+training, support bounds and weight reload.
