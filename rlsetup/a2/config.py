@@ -5,9 +5,12 @@ spec says to keep ("the R5 training config with the new setup and profile").
 Units: env steps = decisions (25 Hz, 4 envs count 4 per vector step); distances [m] on Track.path; speeds [m/s].
 """
 from dataclasses import dataclass, field, asdict
+import hashlib
+import json
 import os
 from pathlib import Path
-from ..provenance import REPO_ROOT
+import re
+from ..provenance import REPO_ROOT, sha256_file
 
 ACTOR_WORKTREE = Path(os.environ.get('A2_ACTOR_WORKTREE', REPO_ROOT.parent / 'RL-SetupOptimization-Agent-actor'))   # branch actor-a1, read-only
 OCD_F1_WORKTREE = Path(os.environ.get('A2_OCD_F1_WORKTREE', Path.home() / 'Desktop/RESEARCH/ocd_first_lap-f1'))            # car sf70h_f1
@@ -20,7 +23,7 @@ OUT_ROOT = REPO_ROOT / 'runs/a2_pilot'
 @dataclass(frozen=True)
 class FineTuneConfig:
     """Review A1-A3 (probe protocol, pinned). The SAC agent settings (reward, n-step 3, gamma 0.992, batch 512,
-    target entropy) come from the R5 checkpoint / config and are asserted equal to these where named here."""
+    target entropy) come from the driver checkpoint / config and are asserted equal to these where named here."""
     total_steps: int = 20_000                 # decision 0.2
     checkpoints: tuple = (10_000, 20_000)     # decision 0.2 / A5: both are evaluated
     n_envs: int = 4                           # one DummyVecEnv in one process (A3)
@@ -28,11 +31,11 @@ class FineTuneConfig:
     batch_size: int = 512
     n_steps: int = 3
     gamma: float = 0.992
-    buffer_size: int = 200_000                # empty buffer, never seeded with R5's (A2)
+    buffer_size: int = 200_000                # empty buffer, never seeded from the source run (A2)
     min_buffer_batches: int = 10              # no update before 10 x 512 = 5120 transitions (train.py rule)
     lr_scale: float = 0.01                    # R5 lr decay floor (A3): critic 3e-4 x 0.01 = 3e-6
     actor_lr: float = 1e-4                    # R5's pickled actor lr (asserted): actor 1e-4 x 0.01 = 1e-6, as the probe
-    freeze_alpha: bool = True                 # decision 0.6 / A1: alpha frozen at R5's value
+    freeze_alpha: bool = True                 # decision 0.6 / A1: alpha frozen at the source value
     crash_factor: float = 3.0                 # crash emphasis ON (A3), as R5
     crash_horizon_s: float = 2.0
     retry_starts: bool = False                # A3: retries, focus, guard, in-loop evals OFF
@@ -41,9 +44,9 @@ class FineTuneConfig:
 
 @dataclass(frozen=True)
 class EvalConfig:
-    """Selection (A5) and reporting (decision 0.2, A8) episodes. Start speeds are the R5 values for every setup (A7):
-    v0 = eval_speed_fraction x min v_qss_R5 over the settle window from the start (the env's evaluation rule
-    evaluated on the R5 profile), passed as reset option start_speed."""
+    """Selection (A5) and reporting (decision 0.2, A8) episodes. Start speeds are shared across setups (A7):
+    v0 = eval_speed_fraction x min v_qss over the settle window from the start, evaluated on the source driver's
+    original setup profile and passed as reset option start_speed."""
     report_laps: int = 6                      # lap 1 from the 200 m run-in (R5 eval_run_in_m), laps 2-6 flying
     select_laps: int = 4                      # laps 2-4 flying
     select_run_in_m: float = 1200.            # A5: different start from the reporting episode
@@ -56,14 +59,50 @@ class EvalConfig:
 
 
 @dataclass(frozen=True)
+class DriverSource:
+    """Saved driver and its matching training configuration, frozen by content hash."""
+
+    name: str
+    config_path: str
+    checkpoint_path: str
+    config_sha256: str
+    checkpoint_sha256: str
+
+    def __post_init__(self):
+        if not self.name.strip():
+            raise ValueError('driver.name must not be empty')
+        for field_name in ('config_path', 'checkpoint_path'):
+            if not Path(getattr(self, field_name)).is_absolute():
+                raise ValueError(f'driver.{field_name} must be an absolute path')
+        for field_name in ('config_sha256', 'checkpoint_sha256'):
+            if not re.fullmatch('[0-9a-f]{64}', getattr(self, field_name)):
+                raise ValueError(f'driver.{field_name} must be a lowercase SHA-256 digest')
+
+    def load_inputs(self) -> tuple[dict, Path]:
+        """Validate both artifacts before reading the saved configuration or loading the policy."""
+        config_path = Path(self.config_path)
+        checkpoint = Path(self.checkpoint_path)
+        config = config_path.read_bytes()
+        if hashlib.sha256(config).hexdigest() != self.config_sha256:
+            raise ValueError(f'driver config SHA-256 mismatch: {config_path}')
+        if sha256_file(checkpoint) != self.checkpoint_sha256:
+            raise ValueError(f'driver checkpoint SHA-256 mismatch: {checkpoint}')
+        return json.loads(config), checkpoint
+
+
+@dataclass(frozen=True)
 class A2Config:
     finetune: FineTuneConfig = field(default_factory=FineTuneConfig)
     eval: EvalConfig = field(default_factory=EvalConfig)
     snap_rel_tol: float = 1e-9                # a knob within this relative distance of R5's value takes R5's exact value
     n_seed_pool: int = 5                      # A10: non-control jobs use seed (job index mod 5)
+    driver: DriverSource | None = None       # legacy R5 when omitted
 
     def to_dict(self):
-        return asdict(self)
+        d = asdict(self)
+        if self.driver is None:
+            del d['driver']                    # preserve existing R5 job IDs and manifest hashes
+        return d
 
 
 def smoke_config(total_steps=6000, checkpoints=(5600, 6000)) -> A2Config:
@@ -73,4 +112,5 @@ def smoke_config(total_steps=6000, checkpoints=(5600, 6000)) -> A2Config:
 
 def config_from_dict(d) -> A2Config:
     return A2Config(finetune=FineTuneConfig(**{**d['finetune'], 'checkpoints': tuple(d['finetune']['checkpoints'])}),
-                    eval=EvalConfig(**d['eval']), snap_rel_tol=d['snap_rel_tol'], n_seed_pool=d['n_seed_pool'])
+                    eval=EvalConfig(**d['eval']), snap_rel_tol=d['snap_rel_tol'], n_seed_pool=d['n_seed_pool'],
+                    driver=DriverSource(**d['driver']) if 'driver' in d else None)

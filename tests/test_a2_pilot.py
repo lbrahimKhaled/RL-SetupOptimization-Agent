@@ -159,6 +159,26 @@ def test_finetune_freezes_alpha_and_trains(r5, world, tmp_path):
     assert rec['snapshots'][0]['policy_sha256'] != rec['snapshots'][1]['policy_sha256']
 
 
+def test_alternate_driver_context_uses_saved_environment(r5, tmp_path):
+    from rlsetup.provenance import sha256_file
+    cfg_path = tmp_path / 'config.json'
+    cfg = json.loads((C.R5_MODEL_DIR / 'config.json').read_text())
+    cfg['env']['throttle_remap'] = [0.7, 0.85]
+    cfg_path.write_text(json.dumps(cfg))
+    model = C.R5_MODEL_DIR / 'checkpoints/last.zip'
+    driver = C.DriverSource('test_driver', str(cfg_path), str(model), sha256_file(cfg_path), sha256_file(model))
+    a2 = replace(C.A2Config(), driver=driver)
+    ctx = J.Context(C.config_from_dict(a2.to_dict()), tmp_path / 'cache')
+    assert ctx.model_zip == model and ctx.cfg.env.throttle_remap == (0.7, 0.85)
+    _, base = r5
+    assert ctx.r5_setup == base
+    env = ctx.eval_env(base, ctx.qss_r5, ctx.table_r5, 1, ctx.report_start)
+    try:
+        assert env.env.cfg.throttle_remap == (0.7, 0.85)
+    finally:
+        env.close()
+
+
 # --- J labelling and selection ----------------------------------------------------------------------------------
 def test_labels_and_j():
     assert J.label(5) == 'clean5' and J.label(3) == 'partial' and J.label(1) == 'partial'

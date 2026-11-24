@@ -1,15 +1,15 @@
 """One A2 scoring job = (setup, fine-tune seed) (spec §2, review A1-A11).
 
 Order: feasibility gate -> per-setup QSS profile + frozen-topology corner table -> frozen-driver reporting episode
-(logged extra, A11) -> fine-tune 20k env steps from R5 last.zip (policy snapshots at 10k / 20k) -> per snapshot a
+(logged extra, A11) -> fine-tune 20k env steps from the source checkpoint (policy snapshots at 10k / 20k) -> per snapshot a
 deterministic selection episode (A5: 1200 m run-in, 4 laps, laps 2-4 flying) and the reporting episode (6 laps from
 the 200 m run-in, laps 2-6 flying) -> keep the snapshot ranked best on the selection episode (more completed flying
 laps first, then lower mean flying lap, then more distance, then the later snapshot) -> 10 stochastic 1-lap episodes
-(seeds 0-9) of the kept snapshot. A frozen job (no fine-tune) keeps the R5 weights.
+(seeds 0-9) of the kept snapshot. A frozen job (no fine-tune) keeps the source weights.
 
 J [s] = mean of the completed flying laps of the kept snapshot's reporting episode; status (A8): 'clean5' (5 of 5),
 'partial' (1-4), 'undrivable' (0, J = NaN), 'infeasible' (gate failed, not driven).
-Every evaluation episode starts at the R5 start speed (A7), so the protocol does not depend on the setup.
+Every evaluation episode starts at the speed for the source driver's original setup (A7).
 
 Determinism (A4): one process, torch 1 thread, CPU; `model.set_random_seed(seed)` seeds python / numpy / torch, the
 action space and the 4 envs (seed + i at the first reset); stochastic evaluation laps use torch seed k inside a
@@ -117,7 +117,7 @@ def stochastic_laps(model, env, e):
 
 # --- the job -----------------------------------------------------------------------------------------------------
 class Context:
-    """Everything shared by the jobs of one process: R5 config, track, reference line, R5 profile / table, starts."""
+    """Source driver, saved config, track, and common original-setup profile, table and evaluation starts."""
 
     def __init__(self, a2cfg, cache_dir):
         from ocd_lap.track import Track
@@ -127,8 +127,12 @@ class Context:
         from .config import R5_MODEL_DIR
         from . import tables
         self.a2 = a2cfg
-        self.cfg = train_config_from_dict(json.loads((R5_MODEL_DIR / 'config.json').read_text()))
-        self.model_zip = R5_MODEL_DIR / 'checkpoints/last.zip'
+        if a2cfg.driver is None:
+            config = json.loads((R5_MODEL_DIR / 'config.json').read_text())
+            self.model_zip = R5_MODEL_DIR / 'checkpoints/last.zip'
+        else:
+            config, self.model_zip = a2cfg.driver.load_inputs()
+        self.cfg = train_config_from_dict(config)
         self.track = Track(self.cfg.env.track)
         self.ref = ReferenceLine.for_track(self.track, self.cfg.env.reference)
         self.r5_setup = setups.get(self.cfg.env.setup)
@@ -159,7 +163,7 @@ def run_episode(model, env, *, deterministic, seed, n_laps):
 
 
 def finetune(ctx, setup, qss, table, seed, out, log):
-    """Fine-tune R5 on `setup` (A1-A3). Returns (snapshots {step: policy state_dict}, record)."""
+    """Fine-tune the source driver on `setup` (A1-A3). Returns (snapshots {step: policy state_dict}, record)."""
     from stable_baselines3.common.vec_env import DummyVecEnv, VecMonitor
     from stable_baselines3.common.callbacks import BaseCallback
     from ..driving.env import DrivingEnv, TERMINAL_FAILURES
@@ -175,7 +179,7 @@ def finetune(ctx, setup, qss, table, seed, out, log):
     bad = {k: v for k, v in checks.items() if not (v[0] == v[1] or (k == 'buffer_rows_x_envs' and abs(v[0] - v[1]) < ft.n_envs))}
     if bad:
         raise ValueError(f'fine-tune protocol mismatch: {bad}')
-    model.lr_scale = ft.lr_scale          # actor_lr stays R5's pickled 1e-4 -> actor 1e-6, critics 3e-6 (as the probe)
+    model.lr_scale = ft.lr_scale          # apply the same A2 multiplier to both checked learning rates
     model.min_train_transitions = ft.batch_size * ft.min_buffer_batches
     model.low_noise_envs = ()
     model.set_frozen(False, ft.freeze_alpha)
@@ -242,6 +246,8 @@ def run_job(spec, a2cfg, out, ctx=None, log=print):
     res = {'job': spec['job_id'], 'group': spec['group'], 'name': spec['name'], 'seed': spec['seed'],
            'finetune': spec['finetune'], 'p_applied': p.tolist(), 'physical_applied': setup_map.physical_of(setup).tolist(),
            'setup': setup.to_dict(), 'critic': spec.get('critic')}
+    if a2cfg.driver is not None:
+        res['driver'] = a2cfg.to_dict()['driver']
     feas = setup_map.feasibility(p, setup, car=ctx.cfg.env.car, max_brake_torque_Nm=ctx.cfg.env.max_brake_torque_Nm)
     res['feasibility'] = feas
     diff, _ = setup_map.applied_diff(setup, ctx.r5_setup, car=ctx.cfg.env.car,
@@ -260,7 +266,7 @@ def run_job(spec, a2cfg, out, ctx=None, log=print):
     sel_env = ctx.eval_env(setup, qss, table, e.select_laps, ctx.select_start)
     sto_env = ctx.eval_env(setup, qss, table, 1, ctx.report_start)
     em = ctx.eval_model()
-    r5_policy = {k: v.detach().clone() for k, v in em.policy.state_dict().items()}
+    source_policy = {k: v.detach().clone() for k, v in em.policy.state_dict().items()}
     res['frozen_report'], _ = run_episode(em, rep_env, deterministic=True, seed=e.det_seed, n_laps=e.report_laps)
     log(f"frozen report: {res['frozen_report']['flying_s']} {res['frozen_report']['termination']}")
     cands = []
@@ -279,7 +285,7 @@ def run_job(spec, a2cfg, out, ctx=None, log=print):
                       'trace': rp.trace})
     k = pick([c['select'] for c in cands]) if spec['finetune'] else 0
     kept = cands[k]
-    em.policy.load_state_dict(snaps[kept['step']] if spec['finetune'] else r5_policy)
+    em.policy.load_state_dict(snaps[kept['step']] if spec['finetune'] else source_policy)
     sto = stochastic_laps(em, sto_env, e)
     clean_laps = [x['lap_times_s'][0] for x in sto if x['clean']]
     rep = kept['report']
@@ -296,6 +302,8 @@ def run_job(spec, a2cfg, out, ctx=None, log=print):
         'sto_mean_clean_s': float(np.mean(clean_laps)) if clean_laps else math.nan,
         'sto_sd_clean_s': float(np.std(clean_laps, ddof=1)) if len(clean_laps) > 1 else math.nan,
         'qss_lap_s': tinfo['qss_lap_s'], 'line_qss_lap_s': tinfo['line_qss_lap_s'],
-        'wall_s': time.perf_counter() - t_job, 'r5_model': str(R5_MODEL_DIR.name)})
+        'wall_s': time.perf_counter() - t_job})
+    if a2cfg.driver is None:
+        res['r5_model'] = R5_MODEL_DIR.name
     write_json(out / 'result.json', res)
     return res

@@ -3,6 +3,7 @@ parts that map setups need the sf70h_f1 car and the actor-a1 worktree and are sk
 Run: PYTHONPATH=<ocd_first_lap-f1>:. .venv/bin/python -m pytest -q tests/test_a2_round2.py
 """
 import math
+from dataclasses import replace
 from types import SimpleNamespace
 import numpy as np
 import pytest
@@ -16,6 +17,38 @@ from scripts import a2_round2 as runner
 
 def ep(seed, clean, lap=87.):
     return {'seed': seed, 'clean': clean, 'lap_times_s': [lap + .01 * seed] if clean else []}
+
+
+def test_driver_identity_is_verified_and_frozen_into_job_id(tmp_path):
+    from rlsetup.a2 import config as C
+    from rlsetup.a2.joblist import job_id
+    from rlsetup.provenance import sha256_file
+    from scripts.a2_pilot import validate_job_id
+
+    config_path, checkpoint = tmp_path / 'config.json', tmp_path / 'driver.zip'
+    config_path.write_text('{"env":{"throttle_remap":[0.7,0.85]}}')
+    checkpoint.write_bytes(b'checkpoint')
+    driver = C.DriverSource('test_driver', str(config_path), str(checkpoint),
+                            sha256_file(config_path), sha256_file(checkpoint))
+    legacy = C.A2Config().to_dict()
+    assert 'driver' not in legacy and C.config_from_dict(legacy).to_dict() == legacy
+    config = replace(C.A2Config(), driver=driver).to_dict()
+    assert C.config_from_dict(config).driver == driver
+    assert driver.load_inputs() == ({'env': {'throttle_remap': [0.7, 0.85]}}, checkpoint)
+    p = [0.] * 15
+    jid = job_id(p, 12, True, config)
+    assert jid != job_id(p, 12, True, legacy)
+    spec = {'physical': p, 'seed': 12, 'finetune': True, 'config': config, 'job_id': jid}
+    validate_job_id(spec)
+    altered = replace(driver, name='changed_driver')
+    with pytest.raises(SystemExit, match='frozen driver'):
+        validate_job_id({**spec, 'config': replace(C.A2Config(), driver=altered).to_dict()})
+    checkpoint.write_bytes(b'changed checkpoint')
+    with pytest.raises(ValueError, match='driver checkpoint SHA-256 mismatch'):
+        driver.load_inputs()
+    config_path.write_text('{}')
+    with pytest.raises(ValueError, match='driver config SHA-256 mismatch'):
+        driver.load_inputs()
 
 
 # --- labels (0b.7) ------------------------------------------------------------------------------------------------
