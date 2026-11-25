@@ -51,6 +51,13 @@ Ibrahim's 25 Nov decisions (single track, driver R6b, headline label, success ba
 - S5: up to 22 setups × 10 seeds, about 2.8 h.
 - Whole stage: about 12 Mac-hours at 10k.
 
+**25 Nov, Ibrahim (after clarifying that "no hours" meant inference time, not experiment compute):**
+- 5 repeats per method, not 3.
+- Headline: each method's best-so-far setup after 0, 8, 16, ... 48 driven setups (curves), and the number of driven
+  setups each method needs to reach the "noticeable" bar.
+- Also report the RL agent's zero-driven-setup guess (game critic + A1 + QSS only, one forward pass).
+- §5-§7 to be amended by the architect accordingly.
+
 **CMA-ES settings after `docs/research/A3_cmaes_small_budget.md` (replace the CMA-ES row in §5):**
 - `seed = repeat + 1` (pycma treats seed 0 as "use the clock").
 - σ0 = 0.09 per knob stays. In 15-D its expected step norm is 0.09·√15 ≈ 0.35, the same as the RL trust ball r0 and
