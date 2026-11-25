@@ -81,7 +81,9 @@ Ibrahim's 25 Nov decisions (single track, driver R6b, headline label, success ba
 **Ibrahim, 25 Nov:** (1) Success = RL matches **or beats** CMA-ES; beating counts as success. Report two tiers:
 "matches" (one-sided lower bound of CMA − RL > −0.15 s) and "beats" (lower bound > 0). Gate on CMA-ES only;
 TuRBO-1 and local random search are reported with the same statistics (lead's reading; Ibrahim may correct).
-(2) Claim rule: explained to Ibrahim, answer pending.
+(2) Claim rule (replaces the §7.4 proposal): "RL needs fewer driven setups than method X" is stated if RL's N_bar is
+lower than X's in **at least 3 of the 5** paired repeats; losses in the other repeats are allowed.
+(3) A3 is a testing/finalization stage before the major training. Results go to docs/results; no thesis text.
 
 ## 1. Evidence checked for this spec
 | check | result | label |
