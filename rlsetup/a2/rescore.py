@@ -143,7 +143,9 @@ def rescore_snapshot(spec, ctx, out, log=print):
     ref = res['stochastic'][0]
     ep, _ = run_episode(em, ctx.eval_env(setup, qss, table, 1, ctx.report_start), deterministic=False,
                         seed=ref['seed'], n_laps=1)
-    same = json.dumps(_strip_wall(dict(ep, seed=ref['seed'])), sort_keys=True) == json.dumps(_strip_wall(ref), sort_keys=True)
+    from ..runs import to_json                 # compare as stored: write_json turns NaN (e.g. mean_flying_s) into null
+    live = json.loads(to_json(dict(ep, seed=ref['seed'])))
+    same = json.dumps(_strip_wall(live), sort_keys=True) == json.dumps(_strip_wall(ref), sort_keys=True)
     if not same:
         raise ValueError(f'{d.name}: kept snapshot stochastic seed {ref["seed"]} does not reproduce')
     load(src['policy_file'], src['policy_sha256'])

@@ -370,7 +370,7 @@ def drift_state_set(ctx, em, every):
     ep, rp = run_episode(em, env, deterministic=True, seed=ctx.a2.eval.det_seed, n_laps=1)
     if ep['termination'] != 'lap_complete':
         raise ValueError(f"drift-state lap ended {ep['termination']} at s = {ep['end_s_track']} m, not lap_complete")
-    obs = np.ascontiguousarray(rp.observations[::every], np.float32)
+    obs = np.ascontiguousarray(rp.obs[::every], np.float32)
     s_obs = np.r_[np.nan, np.asarray(rp.trace['s'], float)][::every]   # observations[0] = the reset state
     return obs, {'n': int(len(obs)), 'every': int(every), 'source_decisions': int(rp.decisions),
                  'termination': ep['termination'], 's_m': [float(x) for x in s_obs],

@@ -316,7 +316,7 @@ def test_run_scored_orchestration(tmp_path, monkeypatch):
         w = m.policy.sd['w']
         rep = {'n_flying': 5 if w < 20_000 else 3, 'n_flying_expected': 5, 'mean_flying_s': 84. + w / 1e5,
                'termination': 'lap_complete', 'end_s_track': 10., 'flying_s': [84.]}
-        return rep, argparse.Namespace(trace=trace, observations=np.zeros((25, 4), np.float32), decisions=25)
+        return rep, argparse.Namespace(trace=trace, obs=np.zeros((25, 4), np.float32), decisions=25)
 
     def sto(m, env, e):
         w = m.policy.sd['w']
@@ -412,12 +412,13 @@ def test_compare_dirs(tmp_path):
 
 def test_drift_state_lap_must_complete():
     from rlsetup.a2 import job as J
+    from rlsetup.driving.evaluate import LapReport
     obs = np.arange(41 * 2, dtype=np.float32).reshape(41, 2)
     term = {'t': 'lap_complete'}
 
     def episode(m, env, deterministic, seed, n_laps):
         return ({'termination': term['t'], 'end_s_track': 3967.},
-                argparse.Namespace(observations=obs, decisions=40, trace={'s': np.arange(40.)}))
+                LapReport(True, [], [], term['t'], None, 40, 0., {'s': np.arange(40.)}, obs=obs))   # the real type
     ctx = argparse.Namespace(eval_env=lambda *a: None, r5_setup=None, qss_r5=None, table_r5=None, report_start={},
                              a2=argparse.Namespace(eval=argparse.Namespace(det_seed=0)))
     mp = pytest.MonkeyPatch()
@@ -440,7 +441,7 @@ def rescore_world(tmp_path, monkeypatch, *, first_lap=86.5):
     x = fake_job(tmp_path)
     res = dict(x['result'], starts={'report': {'start_s': 1., 'start_speed': 2.}}, physical_applied=[1., 2., 3.],
                tables={'cache_key': 'key0'}, finetune=True)
-    res['stochastic'] = [{'seed': 0, 'clean': True, 'lap_times_s': [86.5], 'wall_s': 1.}]
+    res['stochastic'] = [{'seed': 0, 'clean': True, 'lap_times_s': [86.5], 'mean_flying_s': None, 'wall_s': 1.}]
     (x['job_dir'] / 'result.json').write_text(json.dumps(res))
     src = rescore.rescore_source(x['job_dir'], res)
     a2 = C.config_from_dict(base_config())
@@ -455,7 +456,8 @@ def rescore_world(tmp_path, monkeypatch, *, first_lap=86.5):
     monkeypatch.setattr(tables, 'setup_tables', lambda *a: (None, None, {'cache_key': key['k']}))
     monkeypatch.setattr(J, 'policy_digest', lambda p: {'policy_10k.pt': 'p10', 'policy_20k.pt': 'p20'}[cur['f']])
     monkeypatch.setattr(J, 'run_episode', lambda m, env, deterministic, seed, n_laps: (
-        {'clean': True, 'lap_times_s': [first_lap], 'wall_s': 9.}, None))
+        {'clean': True, 'lap_times_s': [first_lap], 'mean_flying_s': math.nan, 'wall_s': 9.}, None))   # NaN live,
+                                                                                     # null as stored (write_json)
     monkeypatch.setattr(J, 'stochastic_laps', lambda m, env, e: [
         {'seed': i, 'clean': i != 2, 'lap_times_s': [86. + i / 10], 'termination': 'off_track' if i == 2 else
          'lap_complete', 'end_s_track': 1060.} for i in range(8)] if cur['f'] == 'policy_20k.pt' else [])
