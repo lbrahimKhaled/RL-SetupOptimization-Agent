@@ -45,10 +45,11 @@ Ibrahim's 25 Nov decisions (single track, driver R6b, headline label, success ba
 **Reduced budget (Q4), replaces the method list in §5 and the totals in §2:**
 - Driven search methods: RL agent, CMA-ES (driven), local random search (the best A2 arm). B = 48, 3 repeats, shared batch 1 (= game lookup baseline).
 - QSS-CMA: QSS search only (free), then its top-4 by QSS get 2 driven seeds each (8 jobs per repeat), not a 48-job run.
-- Dropped: TuRBO/BO and the global random floor. Neither is part of the success bar.
-- S4: 3 × (8 + 3 × 40 + 8) = 408 jobs, about 5 h at K* = 10k.
-- S5: up to 19 setups × 10 seeds (9 method picks, 3 RL production outputs, 3 QSS-CMA picks, 4 references), about 2.4 h.
-- Whole stage: about 10 Mac-hours at 10k (was 16 h).
+- TuRBO-1 BO restored (Ibrahim, 25 Nov, after the CMA-ES research: CMA-ES alone is a weak bar at 48 evaluations).
+- Dropped: the global random floor.
+- S4: 3 × (8 + 4 × 40 + 8) = 528 jobs, about 6.6 h at K* = 10k.
+- S5: up to 22 setups × 10 seeds, about 2.8 h.
+- Whole stage: about 12 Mac-hours at 10k.
 
 **CMA-ES settings after `docs/research/A3_cmaes_small_budget.md` (replace the CMA-ES row in §5):**
 - `seed = repeat + 1` (pycma treats seed 0 as "use the clock").
