@@ -50,6 +50,18 @@ Ibrahim's 25 Nov decisions (single track, driver R6b, headline label, success ba
 - S5: up to 19 setups × 10 seeds (9 method picks, 3 RL production outputs, 3 QSS-CMA picks, 4 references), about 2.4 h.
 - Whole stage: about 10 Mac-hours at 10k (was 16 h).
 
+**CMA-ES settings after `docs/research/A3_cmaes_small_budget.md` (replace the CMA-ES row in §5):**
+- `seed = repeat + 1` (pycma treats seed 0 as "use the clock").
+- σ0 = 0.09 per knob stays. In 15-D its expected step norm is 0.09·√15 ≈ 0.35, the same as the RL trust ball r0 and
+  the local random search step. A2 moves of norm 0.3–0.45 changed driven laps by −1.1 to +0.75 s, well above the
+  0.20 s noise. The research note's "≤ 0.1 s" estimate read 0.09 as a step norm.
+- popsize 8 (default 12; deviation stated), default BoundTransform, no noise handler, no elitism.
+- x0 = best batch-1 setup; batch 1 is not told to CMA-ES as a generation.
+- Exactly 4 ask/tell cycles (maxfevals 32); ignore `es.stop()`.
+- Batch 6 candidates also include `es.result.xfavorite` (the final mean).
+- Reporting with 3 repeats: every run, median and range, gaps in s next to the 0.20 s noise; no significance test
+  across repeats. The claims rest on the S5 paired re-evaluation of each final setup.
+
 ## 1. Evidence checked for this spec
 | check | result | label |
 |---|---|---|
