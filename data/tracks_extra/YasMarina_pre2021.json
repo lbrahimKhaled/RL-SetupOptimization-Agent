@@ -1,0 +1,50 @@
+{
+ "stem": "YasMarina_pre2021",
+ "source": {
+  "repo": "bacinger/f1-circuits",
+  "commit": "c2e66128e634fa6c96fafb135e025d240b9d0ebf",
+  "id": "ae-2009",
+  "url": "https://raw.githubusercontent.com/bacinger/f1-circuits/c2e66128e634fa6c96fafb135e025d240b9d0ebf/circuits/ae-2009.geojson",
+  "sha256": "b5fcc43ecaf157b6d3c31592a9506480dd6ce073f9914413503c016e75450eac",
+  "licence": {
+   "name": "MIT",
+   "url": "https://raw.githubusercontent.com/bacinger/f1-circuits/c2e66128e634fa6c96fafb135e025d240b9d0ebf/LICENSE.md",
+   "sha256": "093b05bff719e0bff21361349f51fae69539bd1fd870e02b8276e8e21b8e0541",
+   "copy": "LICENSE-bacinger-f1-circuits.md",
+   "copyright": "Copyright (c) 2019-2022 Tomislav Bacinger"
+  }
+ },
+ "crs": "local ENU tangent plane (east, north) at lon 54.6056731, lat 24.4696636, WGS84 ellipsoid, h = 0",
+ "vertices": 117,
+ "closing_gap_m": 0.0,
+ "spline_s": 464.0,
+ "vertex_dev_rms_m": 1.6875512537246118,
+ "vertex_dev_max_m": 5.486676394432889,
+ "length_m": 5574.159123797986,
+ "spacing_m": 4.999245850939897,
+ "direction": "as_file",
+ "direction_checked": true,
+ "direction_gate": {
+  "as_file": {
+   "median_abs_corr": 0.8562832751758332,
+   "scale": 1.0022887698823124,
+   "shift_m": -129.97965061196055
+  },
+  "reversed": {
+   "median_abs_corr": 0.35343807003105854,
+   "scale": 1.01484877952996,
+   "shift_m": 2771.5660884335025
+  }
+ },
+ "start": "index 0 = game lap distance 0 (fitted gate shift)",
+ "start_roll_samples": 1089,
+ "gate_laps": 8,
+ "width_assumed": true,
+ "w_tr_right_m": 5.823,
+ "w_tr_left_m": 5.823,
+ "width_method": "PLACEHOLDER (provisional pending Ibrahim): half the median over the vendored TUM tracks of each track median total width (W2 of c2_track_geometry.md 4.1)",
+ "csv_sha256": "f76e3475d829a2fe6377b0b98ccf3139e85b8f57b43adfda51ef6adaf2167611",
+ "layout_key": "abudhabi_pre2021",
+ "official_length_m": 5554.0,
+ "measured_length_m": 5573.127500349054
+}

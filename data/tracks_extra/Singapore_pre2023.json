@@ -1,0 +1,50 @@
+{
+ "stem": "Singapore_pre2023",
+ "source": {
+  "repo": "bacinger/f1-circuits",
+  "commit": "086f5fb7e241ef7a1c75eb8e5dff94a4b5014142",
+  "id": "sg-2008",
+  "url": "https://raw.githubusercontent.com/bacinger/f1-circuits/086f5fb7e241ef7a1c75eb8e5dff94a4b5014142/circuits/sg-2008.geojson",
+  "sha256": "b352f434793991ac807afeb711c92b3f08e2a015e7b19da343ea2f3c6fd3e741",
+  "licence": {
+   "name": "MIT",
+   "url": "https://raw.githubusercontent.com/bacinger/f1-circuits/086f5fb7e241ef7a1c75eb8e5dff94a4b5014142/LICENSE.md",
+   "sha256": "bcd9a489fd3505ea26071a2831b12376b5dd0d49cfb2359621ae285f8b07b5f3",
+   "copy": "LICENSE-bacinger-f1-circuits.md",
+   "copyright": "Copyright (c) 2019-2020 Tomislav Bacinger"
+  }
+ },
+ "crs": "local ENU tangent plane (east, north) at lon 103.8576075, lat 1.2903745, WGS84 ellipsoid, h = 0",
+ "vertices": 112,
+ "closing_gap_m": 0.0,
+ "spline_s": 444.0,
+ "vertex_dev_rms_m": 1.682984730467863,
+ "vertex_dev_max_m": 5.095836027289254,
+ "length_m": 5107.721268962519,
+ "spacing_m": 4.997770321881134,
+ "direction": "reversed",
+ "direction_checked": true,
+ "direction_gate": {
+  "as_file": {
+   "median_abs_corr": 0.32923381050266864,
+   "scale": 1.0189602669638895,
+   "shift_m": 1150.2044579812705
+  },
+  "reversed": {
+   "median_abs_corr": 0.8618913034857463,
+   "scale": 1.0139159092066403,
+   "shift_m": -346.0615151839297
+  }
+ },
+ "start": "index 0 = game lap distance 0 (fitted gate shift)",
+ "start_roll_samples": 953,
+ "gate_laps": 6,
+ "width_assumed": true,
+ "w_tr_right_m": 5.823,
+ "w_tr_left_m": 5.823,
+ "width_method": "PLACEHOLDER (provisional pending Ibrahim): half the median over the vendored TUM tracks of each track median total width (W2 of c2_track_geometry.md 4.1)",
+ "csv_sha256": "a14e91079956ac31b5f3ef9c084217a0b0c197d47556d8452bfd68988d1a2b6c",
+ "layout_key": "singapore_pre2023",
+ "official_length_m": 5063.0,
+ "measured_length_m": 5106.907749864254
+}

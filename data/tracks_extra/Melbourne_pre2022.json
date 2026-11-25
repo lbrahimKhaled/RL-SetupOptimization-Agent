@@ -1,0 +1,50 @@
+{
+ "stem": "Melbourne_pre2022",
+ "source": {
+  "repo": "bacinger/f1-circuits",
+  "commit": "1d45fce1881aa7cc16b15045517e5ee7c03a0f65",
+  "id": "au-1953",
+  "url": "https://raw.githubusercontent.com/bacinger/f1-circuits/1d45fce1881aa7cc16b15045517e5ee7c03a0f65/circuits/au-1953.geojson",
+  "sha256": "b0646238864e6a681a33e27853f58ab826cd3fc863100f3f8bd93c4987dd38a4",
+  "licence": {
+   "name": "MIT",
+   "url": "https://raw.githubusercontent.com/bacinger/f1-circuits/1d45fce1881aa7cc16b15045517e5ee7c03a0f65/LICENSE.md",
+   "sha256": "bcd9a489fd3505ea26071a2831b12376b5dd0d49cfb2359621ae285f8b07b5f3",
+   "copy": "LICENSE-bacinger-f1-circuits.md",
+   "copyright": "Copyright (c) 2019-2020 Tomislav Bacinger"
+  }
+ },
+ "crs": "local ENU tangent plane (east, north) at lon 144.9704540, lat -37.8456687, WGS84 ellipsoid, h = 0",
+ "vertices": 131,
+ "closing_gap_m": 0.0,
+ "spline_s": 520.0,
+ "vertex_dev_rms_m": 1.794805538353055,
+ "vertex_dev_max_m": 5.423714499596982,
+ "length_m": 5303.888798719135,
+ "spacing_m": 4.9989526849379216,
+ "direction": "as_file",
+ "direction_checked": true,
+ "direction_gate": {
+  "as_file": {
+   "median_abs_corr": 0.8649704065050856,
+   "scale": 0.9981581105621258,
+   "shift_m": -35.99658412533063
+  },
+  "reversed": {
+   "median_abs_corr": 0.39602632464776233,
+   "scale": 0.9981581105621271,
+   "shift_m": -583.9445869220363
+  }
+ },
+ "start": "index 0 = game lap distance 0 (fitted gate shift)",
+ "start_roll_samples": 1054,
+ "gate_laps": 13,
+ "width_assumed": true,
+ "w_tr_right_m": 5.823,
+ "w_tr_left_m": 5.823,
+ "width_method": "PLACEHOLDER (provisional pending Ibrahim): half the median over the vendored TUM tracks of each track median total width (W2 of c2_track_geometry.md 4.1)",
+ "csv_sha256": "0262d6414c27bdbfa8b7f5fb7b35d209f9285f2dd32367d5319d7ba5654e15cf",
+ "layout_key": "australia_pre2022",
+ "official_length_m": 5303.0,
+ "measured_length_m": 5303.496730750774
+}

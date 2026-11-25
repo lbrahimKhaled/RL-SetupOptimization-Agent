@@ -1,0 +1,50 @@
+{
+ "stem": "Sochi_bacinger",
+ "source": {
+  "repo": "bacinger/f1-circuits",
+  "commit": "8094e957b8d6aa8b9f4510c93968556cccd30e02",
+  "id": "ru-2014",
+  "url": "https://raw.githubusercontent.com/bacinger/f1-circuits/8094e957b8d6aa8b9f4510c93968556cccd30e02/circuits/ru-2014.geojson",
+  "sha256": "f923e589325e3640ea7b8844d78fbaf2fb67f6a96f6ca5c059bc0f2492b2a54e",
+  "licence": {
+   "name": "MIT",
+   "url": "https://raw.githubusercontent.com/bacinger/f1-circuits/8094e957b8d6aa8b9f4510c93968556cccd30e02/LICENSE.md",
+   "sha256": "f093960027c8ebcc3220000b8316ec29cc6f9149b7625ebad02524bf44ebf2f3",
+   "copy": "LICENSE-bacinger-f1-circuits.md",
+   "copyright": "Copyright (c) 2019-2025 Tomislav Bacinger"
+  }
+ },
+ "crs": "local ENU tangent plane (east, north) at lon 39.9579904, lat 43.4078395, WGS84 ellipsoid, h = 0",
+ "vertices": 102,
+ "closing_gap_m": 0.0,
+ "spline_s": 404.0,
+ "vertex_dev_rms_m": 1.7645891317143467,
+ "vertex_dev_max_m": 4.429740716725794,
+ "length_m": 5891.845933329315,
+ "spacing_m": 5.001567006221829,
+ "direction": "as_file",
+ "direction_checked": true,
+ "direction_gate": {
+  "as_file": {
+   "median_abs_corr": 0.8658840590689615,
+   "scale": 1.0141030159791575,
+   "shift_m": -259.97385201562975
+  },
+  "reversed": {
+   "median_abs_corr": 0.4464305689418025,
+   "scale": 1.0166319511811,
+   "shift_m": 1919.80690719234
+  }
+ },
+ "start": "index 0 = game lap distance 0 (fitted gate shift)",
+ "start_roll_samples": 1126,
+ "gate_laps": 7,
+ "width_assumed": true,
+ "w_tr_right_m": 5.823,
+ "w_tr_left_m": 5.823,
+ "width_method": "PLACEHOLDER (provisional pending Ibrahim): half the median over the vendored TUM tracks of each track median total width (W2 of c2_track_geometry.md 4.1)",
+ "csv_sha256": "c6eef4eac2af8b6db3b46d9c3159ad69dcd2190cad8d20008189b3a012584655",
+ "layout_key": "russia",
+ "official_length_m": 5848.0,
+ "measured_length_m": 5891.407426422958
+}

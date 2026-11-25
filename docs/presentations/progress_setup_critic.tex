@@ -1,0 +1,143 @@
+% Editable Beamer source. Compile with Tectonic or pdflatex (twice).
+% Critic numbers: docs/results/critic_c2.md (run dir named there).
+\documentclass[aspectratio=169,10pt]{beamer}
+\usetheme{metropolis}
+\metroset{sectionpage=none,numbering=none}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{booktabs,array,tabularx,amsmath,amssymb,graphicx,xcolor,tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\setbeamercolor{background canvas}{bg=white}
+\setbeamertemplate{frame footer}{RL setup optimisation -- progress}
+\setbeameroption{hide notes}
+\newcommand{\smallnote}[1]{{\footnotesize\color{gray}#1}}
+\tikzset{box/.style={draw,rounded corners=2pt,align=center,font=\footnotesize,inner sep=4pt,fill=white},
+  arr/.style={-{Stealth[length=2mm]},thick},
+  grp/.style={draw=gray,dashed,rounded corners=4pt,inner sep=6pt}}
+\begin{document}
+
+% ---------------------------------------------------------------- critic 1/3
+\begin{frame}{Setup critic: data and architecture}
+\begin{columns}[T,onlytextwidth]
+\column{.47\textwidth}
+\textbf{Data} (F1\,25 and F1\,26, f1laps.com)
+\begin{itemize}\setlength\itemsep{1mm}\small
+\item 20{,}198 dry setups, 15 knobs mapped to Open Car Dynamics units
+\item Label: \% gap to the track/session median lap
+\item Driver style: 12 numbers from Time-Trial telemetry (braking 4, throttle 2, steering 3, line 3)
+\item Driver, session, controller, date: training-only terms, never in $Q$
+\item Folds: unseen cells, unseen drivers (person-grouped across games)
+\end{itemize}
+\column{.5\textwidth}
+\centering
+\begin{tikzpicture}
+\node[box] (inp) at (1.9,0) {setup $p$ (15 knobs), track $z$, game};
+\node[box,fill=blue!6] (c3) at (0.2,-1.2) {Critic 3: grouped heads\\(PCA knob groups)};
+\node[box,fill=blue!6] (c2) at (3.8,-1.2) {Critic 2: one network\\(same 15 knobs, no groups)};
+\node[box] (s) at (1.9,-2.1) {driver style $s$ (12)};
+\node[box,fill=green!8] (c1) at (0.2,-3.0) {Critic 1 = critic 3\\+ style encoder};
+\node[box,fill=orange!12] (q) at (1.9,-4.2) {TD3 $Q$ = mean(critic 1, critic 2)};
+\draw[arr] (inp) -- (c3); \draw[arr] (inp) -- (c2); \draw[arr] (c3) -- (c1);
+\draw[arr] (s) -- (c1); \draw[arr] (s) -- (c2);
+\draw[arr] (c1.south) -- (q.north -| c1.south);
+\draw[arr] (c2.south) -- (q.north -| c2.south);
+\end{tikzpicture}
+\end{columns}
+\vspace{2mm}
+\smallnote{Both members of $Q$ keep the driver-style input and are smooth in $p$, so TD3 can follow $\partial Q/\partial p$.}
+\end{frame}
+
+% ---------------------------------------------------------------- critic 2/3
+\begin{frame}[shrink=8]{Setup critic: ranking accuracy}
+\small Pair accuracy: for two setups of the same driver, track and session, how often the critic picks the faster one (chance $=0.5$).
+\vspace{2mm}
+
+\begin{tabularx}{\textwidth}{@{}Xccc@{}}
+\toprule
+Model (setup part only) & Unseen cells & Unseen drivers & Barcelona\\
+\midrule
+Ridge baseline & 0.568 & 0.566 & --\\
+Critic 3, grouped heads & 0.581 & 0.566 & 0.599\\
+Critic 2 network, no style & 0.583 & 0.571 & 0.608\\
+\textbf{Ensemble (delivered TD3 $Q$)} & \textbf{0.587} & \textbf{0.576} & \textbf{0.614}\\
+\bottomrule
+\end{tabularx}
+\vspace{3mm}
+\begin{itemize}\setlength\itemsep{1mm}\small
+\item All pre-registered ranking bars pass (pair accuracy $\ge 0.56$, CI low $>0.52$, beats ridge, held-out setups $R^2$ gain $>0$).
+\item Ensemble vs critic 3: $+0.007$ (unseen cells), $+0.010$ (unseen drivers); CIs just include 0.
+\item Style path shrunk one ladder level to keep ranking safe; a gain from style is not yet detectable (MDE $\approx 0.04$).
+\end{itemize}
+\smallnote{3 repeats $\times$ 5 folds; 95\% person-cluster bootstrap CIs. Barcelona (unseen cells): 158 pairs, MDE $\approx 0.13$.}
+\end{frame}
+
+% ---------------------------------------------------------------- critic 3/3
+\begin{frame}{Accuracy per knob group}
+\centering
+\begin{tikzpicture}[x=75mm,y=8.5mm]
+\draw[gray!60] (0,.6) -- (0,-4.6); \node[font=\tiny,gray] at (0,.85) {0.5};
+\foreach \y/\lab/\n/\a/\b in {0/{Front ride + camber}/71/.770/.761,
+  -1.2/{Anti-roll bars}/1157/.640/.622,
+  -2.4/{Aero: wings, rake}/662/.570/.565,
+  -3.6/{Rear ride, height, bias, toe, diff}/991/.523/.516}{
+  \node[left,font=\scriptsize,align=right] at (-.02,\y) {\lab\\[-1pt]{\tiny\color{gray} $n=\n$ pairs}};
+  \fill[blue!45] (0,\y+.05) rectangle (\a-.5,\y+.42); \node[right,font=\tiny] at (\a-.5,\y+.23) {\a};
+  \fill[orange!60] (0,\y-.05) rectangle (\b-.5,\y-.42); \node[right,font=\tiny] at (\b-.5,\y-.23) {\b};}
+\fill[blue!45] (.02,-5.0) rectangle (.05,-4.8); \node[right,font=\tiny] at (.05,-4.9) {unseen cells};
+\fill[orange!60] (.3,-5.0) rectangle (.33,-4.8); \node[right,font=\tiny] at (.33,-4.9) {unseen drivers};
+\end{tikzpicture}
+\vspace{1mm}
+
+\smallnote{Each pair is assigned to the PCA knob group that changed most between the two setups (mean change per knob). Ensemble critic.}
+\end{frame}
+
+% ---------------------------------------------------------------- TD3 1/2
+\begin{frame}{TD3 setup agent: proposed architecture}
+\centering
+\begin{tikzpicture}[node distance=5mm and 9mm]
+\node[box] (ctx) {Context\\track $z$, driver style $s$};
+\node[box,right=of ctx,fill=green!8] (actor) {Actor $\mu_\theta$\\MLP, $\tanh$ $\to$ 15 knobs};
+\node[box,right=of actor,fill=orange!12] (q) {Twin critics $Q_1,Q_2$\\init: C2 ensemble};
+\node[box,below=8mm of actor] (feas) {Feasibility\\support box, $K_b \ge 0$};
+\node[box,below=8mm of q,fill=blue!6] (sim) {OCD / Assetto Corsa\\SAC driver laps};
+\draw[arr] (ctx) -- (actor); \draw[arr] (actor) -- node[above,font=\scriptsize]{$p$} (q);
+\draw[arr] (actor) -- (feas); \draw[arr] (feas) -- node[above,font=\scriptsize]{setup} (sim);
+\draw[arr] (sim) -- node[right,font=\scriptsize,align=left]{lap time\\$\to$ \% gap} (q);
+\draw[arr,dashed] (q.north) to[bend right=25] node[above,font=\scriptsize]{$\nabla_p Q$} (actor.north);
+\end{tikzpicture}
+\vspace{3mm}
+\begin{itemize}\setlength\itemsep{1mm}\small
+\item One-step problem (bandit, $\gamma=0$): state = track + driver style, action = setup, reward $= -$lap-time gap.
+\item TD3 parts kept: twin critics with $\min(Q_1,Q_2)$, target policy smoothing, delayed actor updates.
+\item Actor penalised outside the data's support box; style clipped to the training range.
+\end{itemize}
+\end{frame}
+
+% ---------------------------------------------------------------- TCP
+\begin{frame}{Assetto Corsa training: Lenovo $\leftrightarrow$ Mac}
+\centering
+\begin{tikzpicture}[node distance=4mm and 6mm]
+\node[box,fill=blue!6] (ac) {Assetto Corsa\\+ AC Gym plugin};
+\node[box,below=of ac] (col) {Collector\\fixed portable actor\\(159 inputs, one lap)};
+\node[box,below=of col] (vj) {vJoy\\steer, throttle, brake};
+\node[box,right=12mm of col] (npz) {NPZ chunk\\transitions};
+\begin{scope}[on background layer]
+\node[grp,fit=(ac)(col)(vj)(npz),label={[font=\small\bfseries]above:Lenovo (Windows)}] (len) {};
+\end{scope}
+\node[box,right=30mm of npz,fill=green!8] (sac) {SAC learner\\one-step replay, $\gamma=0.992$};
+\node[box,above=of sac] (mgmt) {Management client\\inspect, track export};
+\node[box,below=of sac] (bund) {Portable actor bundle\\(weights only)};
+\begin{scope}[on background layer]
+\node[grp,fit=(sac)(mgmt)(bund),label={[font=\small\bfseries]above:Mac}] (mac) {};
+\end{scope}
+\draw[arr] (ac) -- node[left,font=\scriptsize]{UDP telemetry} (col);
+\draw[arr] (col) -- (vj); \draw[arr] (vj.west) -- ++(-.5,0) |- node[pos=.25,left,font=\scriptsize]{controls} (ac.west);
+\draw[arr] (col) -- (npz);
+\draw[arr] (npz) -- node[above,font=\scriptsize]{copy chunk} (sac);
+\draw[arr,{Stealth[length=2mm]}-{Stealth[length=2mm]}] (mgmt.west) -- node[above,font=\scriptsize]{TCP 2347} (mgmt.west -| len.east);
+\draw[arr] (sac) -- (bund);
+\draw[arr] (bund.west) -- node[below,font=\scriptsize]{new actor, between laps} (bund.west -| len.east);
+\end{tikzpicture}
+\end{frame}
+
+\end{document}

@@ -1,0 +1,50 @@
+{
+ "stem": "Catalunya_pre2023",
+ "source": {
+  "repo": "bacinger/f1-circuits",
+  "commit": "0d958c40116b25742be76a7573b44e0940a6dfc7",
+  "id": "es-1991",
+  "url": "https://raw.githubusercontent.com/bacinger/f1-circuits/0d958c40116b25742be76a7573b44e0940a6dfc7/circuits/es-1991.geojson",
+  "sha256": "0eca604e0d388ca1208ee99b56f43ab5b63a04030347d64f4a9423cdda95464b",
+  "licence": {
+   "name": "MIT",
+   "url": "https://raw.githubusercontent.com/bacinger/f1-circuits/0d958c40116b25742be76a7573b44e0940a6dfc7/LICENSE.md",
+   "sha256": "bcd9a489fd3505ea26071a2831b12376b5dd0d49cfb2359621ae285f8b07b5f3",
+   "copy": "LICENSE-bacinger-f1-circuits.md",
+   "copyright": "Copyright (c) 2019-2020 Tomislav Bacinger"
+  }
+ },
+ "crs": "local ENU tangent plane (east, north) at lon 2.2571684, lat 41.5687312, WGS84 ellipsoid, h = 0",
+ "vertices": 138,
+ "closing_gap_m": 0.0,
+ "spline_s": 548.0,
+ "vertex_dev_rms_m": 1.808944463534684,
+ "vertex_dev_max_m": 5.987056015634276,
+ "length_m": 4679.971195633161,
+ "spacing_m": 4.999969226103805,
+ "direction": "as_file",
+ "direction_checked": true,
+ "direction_gate": {
+  "as_file": {
+   "median_abs_corr": 0.8820224205044719,
+   "scale": 1.009410395472501,
+   "shift_m": -129.98711036183067
+  },
+  "reversed": {
+   "median_abs_corr": 0.4221407589275071,
+   "scale": 1.0018586967532537,
+   "shift_m": -827.9179029199627
+  }
+ },
+ "start": "index 0 = game lap distance 0 (fitted gate shift)",
+ "start_roll_samples": 910,
+ "gate_laps": 10,
+ "width_assumed": true,
+ "w_tr_right_m": 5.823,
+ "w_tr_left_m": 5.823,
+ "width_method": "PLACEHOLDER (provisional pending Ibrahim): half the median over the vendored TUM tracks of each track median total width (W2 of c2_track_geometry.md 4.1)",
+ "csv_sha256": "a16115a1d5d803d1652026a989522da5846d43a023b2cad6143dad4ce3eb9671",
+ "layout_key": "spain_pre2023",
+ "official_length_m": 4655.0,
+ "measured_length_m": 4679.536004877361
+}
