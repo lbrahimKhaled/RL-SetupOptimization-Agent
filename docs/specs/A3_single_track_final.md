@@ -78,6 +78,11 @@ Ibrahim's 25 Nov decisions (single track, driver R6b, headline label, success ba
    only if RL's N_bar is lower than X's in at least 4 of the 5 paired repeats and higher in none. Otherwise the
    per-repeat values are shown with no claim. Confirm or name another rule before the S4 manifest is hashed.
 
+**Ibrahim, 25 Nov:** (1) Success = RL matches **or beats** CMA-ES; beating counts as success. Report two tiers:
+"matches" (one-sided lower bound of CMA − RL > −0.15 s) and "beats" (lower bound > 0). Gate on CMA-ES only;
+TuRBO-1 and local random search are reported with the same statistics (lead's reading; Ibrahim may correct).
+(2) Claim rule: explained to Ibrahim, answer pending.
+
 ## 1. Evidence checked for this spec
 | check | result | label |
 |---|---|---|
