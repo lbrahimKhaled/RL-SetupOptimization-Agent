@@ -69,7 +69,8 @@ class SnapshotScoring:
     window_m: tuple = (990., 1131.)   # [m, Track.path s] after U1 (737-990 m), before U2 (1,131 m): the ~1,060 m
                                       # det failure (spec §1, 'Selection-episode failures')
     drift_every: int = 10             # fixed state set = every 10th observation of the frozen source driver's det 1-lap
-                                      # episode on its own (native) setup from the reporting start (PLACEHOLDER stride)
+                                      # episode on its own (native) setup from the reporting start: 0.4 s (~20-30 m)
+                                      # apart at 25 Hz, ~220 states (architect check §4)
 
 
 @dataclass(frozen=True)

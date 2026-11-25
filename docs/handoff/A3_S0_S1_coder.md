@@ -47,7 +47,7 @@ New files: `rlsetup/a3/__init__.py`, `rlsetup/a3/s1.py`, `rlsetup/a3/kstar.py`, 
 `tests/test_a3_s1.py`.
 
 Changed A2 code. The A2 path is unchanged when the new option is off; this is checked by the S0 bit-identity run below.
-- `rlsetup/a2/config.py`: `SnapshotScoring` (window 990-1131 m, drift stride 10, PLACEHOLDER) and
+- `rlsetup/a2/config.py`: `SnapshotScoring` (window 990-1131 m, drift stride 10, approved by the architect) and
   `A2Config.scoring=None`. It is dropped from `to_dict()` when None, so every old job id and manifest hash is unchanged
   (tested on all 40 R6b specs).
 - `rlsetup/a2/job.py`: `run_job` hands over to `run_scored` when `scoring` is set. `run_scored` drops the selection
@@ -86,14 +86,24 @@ config shared by those 40 jobs, with `scoring` added, and for D-2 `total_steps` 
 | d2 | 10 | native, lookup02, pert4, residual_actor, a1_median_seed0 x seeds 18, 19; 30k, scored every 5k |
 | d3 | 6 | native, seeds 12-17, 20k, 10k and 20k scored |
 
-**K* rule** (`rlsetup/a3/kstar.py`, run by `a3_s1.py analyse`):
+**K* rule** (`rlsetup/a3/kstar.py` `RULE` v2, run by `a3_s1.py analyse`; amended after
+`docs/handoff/A3_S1_architect_check.md` §3 and QA M1, (ii) = Ibrahim's option A):
 - label(s, K) = mean over reliable seeds of mean7.
 - clean rate = Σ n_clean / Σ attempts.
-- K_best = the a1_median argmin over the D-2 grid (5k..30k).
-- K passes if (i) a1 − a1(K_best) ≤ 0.05 s, (ii) clean rate ≥ 0.85 on every D-2 setup, and (iii) Spearman(K, K_best)
-  ≥ 0.8.
+- ref(s) = the plateau: the mean of setup s's reliable seed labels at 25k and 30k (up to 4).
+- K passes if:
+  - (i) label(a1, K) − ref(a1) ≤ 0.05 s;
+  - (ii) clean rate(s, K) ≥ frozen clean rate(s) − 0.10 on every D-2 setup, where "frozen" is the D-1 frozen job; a
+    missing frozen rate fails;
+  - (iii) Spearman(labels at K, ref) ≥ 0.8.
 - K* = the smallest passing K in {10k, 20k}. None → "STOP".
-- Gate at K* on D-3: σ_seed(native) ≤ 0.30 s and clean rate ≥ 0.85.
+- Diagnostics only: the a1_median argmin K, per-seed a1 K − ref, and the D-1 a1_median paired L20k − L10k.
+- Gate at K* on D-3: σ_seed(native) ≤ 0.30 s and clean rate ≥ 0.85. This is the only absolute clean-rate floor.
+- The rule, the reference and every threshold (`kstar.frozen_doc()`) are in `protocol_of` and therefore in each
+  manifest's `manifest_sha256`.
+
+The drift-state lap must end `lap_complete`, or the job fails. Its termination and the s [m] of each state are
+logged.
 
 `analyse` also prints D-1 (a)-(d) (with the D-3 native rows added), the D-2 lookup02 − pert4 gap by K, a trend table
 (label, clean count, det laps, drift, window edge margin, training failures in the window), and new vs stored frozen
@@ -148,6 +158,15 @@ main repo's `.venv`.
 - Not tested against the simulator: `run_scored` and `rescore_snapshot` with real episodes (that would be a D-run). The
   optional smoke command below covers both in about 3 min.
 
+- **After the pre-launch fixes**, f1: **1 failed, 1113 passed, 21 skipped** (306 s). The failure is the same known QSS
+  cache-key test. `tests/test_a3_s1.py` now has 28 tests. The new ones cover:
+  - the plateau reference: a noisy argmin no longer decides, a1 still adapting at 10k, a1 still improving → STOP;
+  - option A, relative to the frozen clean rate, and a missing frozen rate failing (ii);
+  - the rule and its thresholds changing `manifest_sha256`;
+  - the drift lap `lap_complete` assert and the s alignment;
+  - Spearman with ties vs scipy;
+  - `rescore_snapshot` stubbed: success, plus refusing a non-reproducing lap, other tables, or another start.
+
 ## S0 bit-identity
 Job `a2hold_a1_median_seed0_s15_ae268cbdf477` (r6b_holdout `references.json`; the cheapest hold-out job, 244 s
 stored). It was re-run on the new code (after S0 and the S1 changes to job.py / config.py) with
@@ -167,15 +186,11 @@ provenance shows `critic_sources_digest` (no actor worktree).
    jobs, about 3 min wall). `analyse` prints new minus stored for the 5 as a reproducibility check.
 2. **D-3 "plus D-1 re-scoring"** is done inside the D-3 jobs. Both snapshots are scored directly, with no selection
    episode, so no separate re-score job is needed.
-3. **K* rule interpretation.**
-   - "Best K" is the a1_median argmin over the whole D-2 grid (5k-30k), and the same K_best is used in (i) and (iii).
-   - The rule runs on D-2 data only (5 setups × 2 seeds; the only data with every K). With 5 setups the Spearman
-     moves in steps of 0.1 (ρ = 1 − Σd²/20), so (iii) ≥ 0.8 allows at most two adjacent rank swaps.
-   - Clean rate is pooled per setup over seeds, from label7 (7/attempts).
-   - The architect should confirm these readings before `analyse` is trusted. The thresholds are constants in
-     `kstar.py`.
-4. **Fixed state set for the drift** (not specified): every 10th observation of the frozen R6b det lap on the
-   native setup. The stride is a PLACEHOLDER.
+3. **K* rule.** Amended per the architect check: plateau reference, and (ii) = option A. It runs on D-2 only and
+   pools the clean rate per setup over seeds. With 5 setups the Spearman moves in steps of 0.1
+   (ρ = 1 − Σd²/20), so ≥ 0.8 allows at most two adjacent rank swaps.
+4. **Fixed state set for the drift**: every 10th observation of the frozen R6b det lap on the native setup. The
+   stride was approved; the lap must be `lap_complete`.
 5. **Edge clearance** = `evaluate.edge_margin` with the driver config's `car_half_width_m` (1.0 m), per timed lap on
    990-1131 m of Track.path s.
 6. Each D-2 / D-3 / frozen job adds one native det lap (the drift states) and keeps the frozen report. That is about
@@ -185,21 +200,10 @@ provenance shows `critic_sources_digest` (no actor worktree).
    not run.
 
 ## Git state
-**Already committed, not by me.** `git checkout actor-a1 -- <paths>` stages the checked-out files. While I was
-working, commit `1adbeff` ("A3: CMA-ES settings research", 22:05) was made on a2-pilot and took those 168 staged
-files plus `data/qss_profile_Shanghai_p0.npz` with it. So the S0 path checkout is in history under that message.
-Later commits `50e7016`, `47537c7`, `08730d6` and `4f69680` changed only the A3 spec (§0, §2 and §5-§7; §3 is
-unchanged).
-
-The two scratch-path edits (`C2_review.md`, `C2b_coder_report.md`) were made after the checkout, so `1adbeff`
-contains the original lines. The fix is in the working tree.
-
-Uncommitted (working tree):
-- modified: `.gitignore`, `data/README.md`, `docs/PROJECT_CONTEXT.md`, `docs/handoff/C2b_coder_report.md`,
-  `docs/specs/C2_review.md`, `pyproject.toml`, `rlsetup/a2/{__init__,actor2,config,critic_link,job,rescore,setup_map}.py`,
-  `scripts/README.md`, `scripts/a2_local_actor.py`, `scripts/a2_pilot.py`, `scripts/a2_round2.py`, `tests/README.md`,
-  `tests/test_a2_pilot.py`, `tests/test_a2_round2.py`;
-- new: `rlsetup/a3/`, `scripts/a3_s1.py`, `tests/test_a3_s1.py`, this report.
-
-Run outputs (gitignored): `runs/a2_pilot/a3_s0_bitid/` (the S0 job). No `runs/a2_pilot/a3_s1/` exists yet; the dry
-manifest build went to a temporary folder.
+- The S0 path checkout and the S1 code are committed by the lead: `d017897` (critic and actor code from actor-a1,
+  incl. the QSS npz and the two scratch-path doc fixes) and `7eec749` (path-hack removal, S1 diagnostics). The
+  reviews are `ba1b2bd` and `46b43f5`.
+- The pre-launch fixes are uncommitted in the working tree: `rlsetup/a3/kstar.py`, `rlsetup/a3/s1.py`,
+  `rlsetup/a2/job.py`, `rlsetup/a2/config.py`, `scripts/a3_s1.py`, `tests/test_a3_s1.py` and this report.
+- Run outputs (gitignored): `runs/a2_pilot/a3_s0_bitid/`, the S0 job. No `runs/a2_pilot/a3_s1/` exists yet, so the
+  manifests are not frozen: `list` was not run after the fixes.

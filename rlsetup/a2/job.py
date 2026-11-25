@@ -363,12 +363,17 @@ def action_drift(a, a0):
 
 def drift_state_set(ctx, em, every):
     """Fixed state set (SnapshotScoring.drift_every): observations of the frozen source driver's det 1-lap episode on
-    its own setup (ctx.r5_setup, ctx.qss_r5 / ctx.table_r5) from the reporting start; the same in every job."""
+    its own setup (ctx.r5_setup, ctx.qss_r5 / ctx.table_r5) from the reporting start; the same in every job. The lap
+    must end 'lap_complete' (a crash would give a short set with the same digest in every job)."""
     import hashlib
     env = ctx.eval_env(ctx.r5_setup, ctx.qss_r5, ctx.table_r5, 1, ctx.report_start)
-    _, rp = run_episode(em, env, deterministic=True, seed=ctx.a2.eval.det_seed, n_laps=1)
+    ep, rp = run_episode(em, env, deterministic=True, seed=ctx.a2.eval.det_seed, n_laps=1)
+    if ep['termination'] != 'lap_complete':
+        raise ValueError(f"drift-state lap ended {ep['termination']} at s = {ep['end_s_track']} m, not lap_complete")
     obs = np.ascontiguousarray(rp.observations[::every], np.float32)
+    s_obs = np.r_[np.nan, np.asarray(rp.trace['s'], float)][::every]   # observations[0] = the reset state
     return obs, {'n': int(len(obs)), 'every': int(every), 'source_decisions': int(rp.decisions),
+                 'termination': ep['termination'], 's_m': [float(x) for x in s_obs],
                  'sha256': hashlib.sha256(obs.tobytes()).hexdigest()}
 
 

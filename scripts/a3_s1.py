@@ -189,16 +189,26 @@ def cmd_analyse(args):
 
     # K* rule (D-2) and the gate (D-3)
     if n2 and len(d2) == n2:
-        dec = kstar.decide(d2_rows)
+        fr = s1.frozen_clean_rates(frozen_rows)
+        if n1f and len(froz) < n1f:
+            print('WARNING: D-1 frozen jobs incomplete; rule (ii) fails for setups without a frozen clean rate')
+        dec = kstar.decide(d2_rows, fr)
         out['kstar'] = dec
         print(f"\nK* rule ({kstar.RULE})")
-        print(f"  K_best (a1_median argmin over {[k // 1000 for k in dec['grid']]}k): "
-              f"{dec['k_best'] // 1000 if dec['k_best'] else None}k")
+        print('  plateau ref (25k, 30k):', {s: fmt(v) for s, v in dec['reference'].items()},
+              '| frozen clean rates:', {s: fmt(v) for s, v in dec['frozen_clean_rates'].items()})
         for k, c in dec['criteria'].items():
-            print(f"  {k // 1000}k: (i) a1 - best {fmt(c['a1_minus_best_s'])} s -> {c['i_a1_within_tol']}; "
-                  f"(ii) min clean rate {fmt(c['min_clean_rate'])} -> {c['ii_clean_rate']}; "
-                  f"(iii) Spearman {fmt(c['spearman_vs_best'])} (n {c['spearman_n']}) -> {c['iii_spearman']}; "
+            print(f"  {k // 1000}k: (i) a1 - ref {fmt(c['a1_minus_ref_s'])} s -> {c['i_a1_within_tol']}; "
+                  f"(ii) min clean margin vs frozen - 0.10 {fmt(c['clean_margin_min'])} -> {c['ii_clean_rate']}; "
+                  f"(iii) Spearman vs ref {fmt(c['spearman_vs_ref'])} (n {c['spearman_n']}) -> {c['iii_spearman']}; "
                   f"passes {c['passes']}")
+        dg = dec['diagnostics']
+        print(f"  diagnostics (decide nothing): a1 argmin K {dg['a1_argmin_k']}; a1 per seed K - ref:",
+              {f'{k // 1000}k': {s: fmt(v) for s, v in d.items()} for k, d in dg['a1_seed_minus_ref_s'].items()})
+        p = out['d1']['a1_paired_20k_minus_10k'] = s1.paired_20k_10k(
+            [r for r in rows if r['setup'] == kstar.A1 and r['diag'] == 'd1'])
+        print(f"  D-1 a1_median L_20k - L_10k (seeds 12-17): mean {fmt(p['mean_s'])} s, n {p['n']}, "
+              f"95 % [{fmt(p['ci95_s'][0])}, {fmt(p['ci95_s'][1])}]")
         print('  DECISION:', dec['decision'])
         if dec['k_star'] is not None and n3 and len(d3) == n3:
             g = kstar.gate(d3_rows, dec['k_star'])

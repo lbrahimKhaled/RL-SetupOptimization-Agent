@@ -52,44 +52,75 @@ def rows_of(label=lambda s, k, seed: BASE[s] + .01 * seed, attempts=lambda s, k,
     return out
 
 
+FROZEN = {s: 1.0 for s in SETUPS}           # frozen D-1 clean rates (7 / 7), the reference of rule (ii)
+
+
 def test_kstar_both_pass_takes_10k():
-    d = kstar.decide(rows_of())
+    d = kstar.decide(rows_of(), FROZEN)
     assert d['k_star'] == 10_000 and d['passing'] == [10_000, 20_000] and d['decision'] == 'K* = 10k'
+    assert math.isclose(d['reference']['pert4'], BASE['pert4'] + .185)          # mean of 25k, 30k over seeds 18, 19
+
+
+def test_kstar_plateau_equal_to_10k_passes_despite_noisy_argmin():
+    # a1 has a lucky 0.12 s dip at 15k: the old argmin reference would fail 10k and 20k; the plateau passes both
+    f = lambda s, k, seed: BASE[s] - (.12 if s == 'a1_median_seed0' and k == 15_000 else 0.)
+    d = kstar.decide(rows_of(label=f), FROZEN)
+    assert d['diagnostics']['a1_argmin_k'] == 15_000                            # printed only
+    assert d['criteria'][10_000]['i_a1_within_tol'] and d['k_star'] == 10_000
+    assert 'k_best' not in d
 
 
 def test_kstar_far_setup_still_adapting_at_10k():
     # a1_median gains 0.10 s from 10k to 20k, then flat: (i) fails at 10k
     f = lambda s, k, seed: BASE[s] + (.10 if s == 'a1_median_seed0' and k <= 10_000 else 0.)
-    d = kstar.decide(rows_of(label=f))
-    assert d['k_best'] == 15_000 and not d['criteria'][10_000]['i_a1_within_tol']
+    d = kstar.decide(rows_of(label=f), FROZEN)
+    assert not d['criteria'][10_000]['i_a1_within_tol'] and math.isclose(d['criteria'][10_000]['a1_minus_ref_s'], .10)
     assert d['k_star'] == 20_000
+    assert {s: round(v, 9) for s, v in d['diagnostics']['a1_seed_minus_ref_s'][10_000].items()} == {18: .1, 19: .1}
+
+
+def test_kstar_a1_still_improving_at_plateau_stops():
+    # a1 keeps gaining 0.04 s per 5k up to 30k: both 10k (0.30 above) and 20k (0.10 above) fail (i)
+    f = lambda s, k, seed: BASE[s] + (.04 * (30_000 - k) / 5_000 if s == 'a1_median_seed0' else 0.)
+    d = kstar.decide(rows_of(label=f), FROZEN)
+    assert not d['criteria'][10_000]['i_a1_within_tol'] and not d['criteria'][20_000]['i_a1_within_tol']
+    assert d['k_star'] is None and d['decision'].startswith('STOP')
 
 
 def test_kstar_within_tolerance_counts_as_done():
     f = lambda s, k, seed: BASE[s] + (.04 if s == 'a1_median_seed0' and k == 10_000 else 0.)
-    assert kstar.decide(rows_of(label=f))['k_star'] == 10_000
+    assert kstar.decide(rows_of(label=f), FROZEN)['k_star'] == 10_000
 
 
-def test_kstar_clean_rate_fails_on_one_setup():
-    att = lambda s, k, seed: 10 if (s == 'pert4' and k == 10_000) else 7          # 14 / 20 = 0.70 < 0.85
-    d = kstar.decide(rows_of(attempts=att))
-    assert not d['criteria'][10_000]['ii_clean_rate'] and math.isclose(d['criteria'][10_000]['min_clean_rate'], .7)
+def test_kstar_clean_rate_relative_to_frozen():
+    att = lambda s, k, seed: 10 if (s == 'pert4' and k == 10_000) else 7          # 14 / 20 = 0.70
+    d = kstar.decide(rows_of(attempts=att), FROZEN)                             # floor 1.0 - 0.10 = 0.90
+    c = d['criteria'][10_000]
+    assert not c['ii_clean_rate'] and math.isclose(c['clean_rate']['pert4'], .7) and math.isclose(c['clean_margin_min'], -.2)
     assert d['k_star'] == 20_000
+    # option A: a setup that was already unreliable frozen (0.74) only must not lose more than 0.10
+    d = kstar.decide(rows_of(attempts=att), {**FROZEN, 'pert4': .74})
+    assert d['criteria'][10_000]['ii_clean_rate'] and d['k_star'] == 10_000
+    assert d['criteria'][10_000]['clean_floor']['pert4'] == pytest.approx(.64)
+
+
+def test_kstar_missing_frozen_rate_fails_ii():
+    d = kstar.decide(rows_of(), {s: 1. for s in SETUPS if s != 'native'})
+    assert not d['criteria'][10_000]['ii_clean_rate'] and d['k_star'] is None
 
 
 def test_kstar_ranking_changes_with_k():
-    # at <= 10k the ranking of the other setups is reversed; a1 adapts by 5k, best at 30k
+    # at <= 10k the ranking of the other setups is reversed; from 15k on they sit at BASE (the plateau)
     rev = {'native': 86.3, 'lookup02': 86.4, 'pert4': 86.9, 'residual_actor': 86.7}
-    f = lambda s, k, seed: (rev[s] if s in rev and k <= 10_000 else BASE[s] - (.01 if s == 'a1_median_seed0' and k == 30_000 else 0.))
-    d = kstar.decide(rows_of(label=f))
-    assert d['k_best'] == 30_000
-    assert d['criteria'][10_000]['spearman_vs_best'] < .8 and d['criteria'][20_000]['iii_spearman']
+    f = lambda s, k, seed: rev[s] if s in rev and k <= 10_000 else BASE[s]
+    d = kstar.decide(rows_of(label=f), FROZEN)
+    assert d['criteria'][10_000]['spearman_vs_ref'] < .8 and d['criteria'][20_000]['iii_spearman']
     assert d['k_star'] == 20_000
 
 
 def test_kstar_neither_passes_stops():
     att = lambda s, k, seed: 12 if s == 'native' else 7
-    d = kstar.decide(rows_of(attempts=att))
+    d = kstar.decide(rows_of(attempts=att), FROZEN)
     assert d['k_star'] is None and d['decision'].startswith('STOP')
 
 
@@ -106,15 +137,31 @@ def test_gate():
              'n_clean': 7, 'attempts': 8} for s in range(12, 18)]
     g = kstar.gate(rows, 10_000)
     assert math.isclose(g['sigma_seed_s'], np.std([87 + .1 * i for i in range(6)], ddof=1))
-    assert math.isclose(g['clean_rate'], 7 / 8) and g['passes']
+    assert math.isclose(g['clean_rate'], 7 / 8) and g['passes'] and g['min_clean_rate'] == .85
     rows[0]['mean7_s'] = 88.5
     assert not kstar.gate(rows, 10_000)['passes']
 
 
 def test_spearman_ties_and_small_n():
+    from scipy.stats import spearmanr
     assert math.isnan(kstar.spearman([1, 2], [1, 2]))
     assert math.isclose(kstar.spearman([1, 2, 3, 4], [10, 20, 30, 40]), 1.)
     assert math.isclose(kstar.spearman([1, 2, 3], [3, 2, 1]), -1.)
+    for x, y in (([1, 1, 2, 3], [1, 2, 2, 3]), ([2, 2, 2, 1, 3], [5, 4, 4, 1, 1])):
+        assert math.isclose(kstar.spearman(x, y), spearmanr(x, y).statistic, abs_tol=1e-12)
+
+
+def test_kstar_rule_hashed_into_manifests():
+    p = s1.protocol_of('d2', [], {'x': 1}, {'r6b_native_config': '/c', 'r6b_native_checkpoint': '/z',
+                                            'r6b_native_config_sha256': SHA, 'r6b_native_checkpoint_sha256': SHA})
+    assert p['kstar'] == kstar.frozen_doc() and p['kstar']['kstar_rule'] == kstar.RULE
+    assert p['kstar']['thresholds'] == {'tol_a1_s': .05, 'max_clean_drop_vs_frozen': .10, 'min_spearman': .8}
+    assert p['kstar']['ref_steps'] == [25_000, 30_000] and p['kstar']['gate']['min_native_clean_rate'] == .85
+    specs = s1.d3_specs(base_config(), [0., 0., 0.], stub_spec)
+    other = {**p, 'kstar': {**p['kstar'], 'thresholds': {**p['kstar']['thresholds'], 'tol_a1_s': .1}}}
+    assert s1.manifest_sha256(specs, p) != s1.manifest_sha256(specs, other)
+    rows = [{'setup': 'pert4', 'step': 0, 'clean_rate': .875}, {'setup': 'pert4', 'step': 10_000, 'clean_rate': .5}]
+    assert s1.frozen_clean_rates(rows) == {'pert4': .875}
 
 
 # --- configuration / job ids ---------------------------------------------------------------------------------------
@@ -361,3 +408,79 @@ def test_compare_dirs(tmp_path):
     np.savez_compressed(tmp_path / 'b' / 'report_trace.npz', s=np.arange(3.) + 1e-12)
     same, diff, _, _ = a3_s1.compare_dirs(tmp_path / 'a', tmp_path / 'b')
     assert not same and diff == ['report_trace.npz']
+
+
+def test_drift_state_lap_must_complete():
+    from rlsetup.a2 import job as J
+    obs = np.arange(41 * 2, dtype=np.float32).reshape(41, 2)
+    term = {'t': 'lap_complete'}
+
+    def episode(m, env, deterministic, seed, n_laps):
+        return ({'termination': term['t'], 'end_s_track': 3967.},
+                argparse.Namespace(observations=obs, decisions=40, trace={'s': np.arange(40.)}))
+    ctx = argparse.Namespace(eval_env=lambda *a: None, r5_setup=None, qss_r5=None, table_r5=None, report_start={},
+                             a2=argparse.Namespace(eval=argparse.Namespace(det_seed=0)))
+    mp = pytest.MonkeyPatch()
+    mp.setattr(J, 'run_episode', episode)
+    try:
+        o, info = J.drift_state_set(ctx, None, 10)
+        assert len(o) == info['n'] == 5 and info['termination'] == 'lap_complete'
+        assert math.isnan(info['s_m'][0]) and info['s_m'][1:] == [9., 19., 29., 39.]   # obs i follows decision i
+        term['t'] = 'off_track'
+        with pytest.raises(ValueError, match='off_track at s = 3967'):
+            J.drift_state_set(ctx, None, 10)
+    finally:
+        mp.undo()
+    assert C.SnapshotScoring().drift_every == 10
+
+
+# --- D-1 re-score job with the simulator stubbed out (QA m2) --------------------------------------------------------
+def rescore_world(tmp_path, monkeypatch, *, first_lap=86.5):
+    from rlsetup.a2 import job as J, setup_map, tables
+    x = fake_job(tmp_path)
+    res = dict(x['result'], starts={'report': {'start_s': 1., 'start_speed': 2.}}, physical_applied=[1., 2., 3.],
+               tables={'cache_key': 'key0'}, finetune=True)
+    res['stochastic'] = [{'seed': 0, 'clean': True, 'lap_times_s': [86.5], 'wall_s': 1.}]
+    (x['job_dir'] / 'result.json').write_text(json.dumps(res))
+    src = rescore.rescore_source(x['job_dir'], res)
+    a2 = C.config_from_dict(base_config())
+    cur = {}
+    pol = argparse.Namespace(load_state_dict=lambda sd: cur.update(sd))
+    ctx = argparse.Namespace(a2=a2, report_start={'start_s': 1., 'start_speed': 2.}, r5_setup=None, track=None,
+                             ref=None, cfg=argparse.Namespace(env=None), table_r5=None, cache_dir=None,
+                             eval_env=lambda *a: object(), eval_model=lambda: argparse.Namespace(policy=pol))
+    key = {'k': 'key0'}
+    monkeypatch.setattr(rescore, 'th', argparse.Namespace(load=lambda p: {'f': Path(p).name}))
+    monkeypatch.setattr(setup_map, 'setup_from_physical', lambda *a: None)
+    monkeypatch.setattr(tables, 'setup_tables', lambda *a: (None, None, {'cache_key': key['k']}))
+    monkeypatch.setattr(J, 'policy_digest', lambda p: {'policy_10k.pt': 'p10', 'policy_20k.pt': 'p20'}[cur['f']])
+    monkeypatch.setattr(J, 'run_episode', lambda m, env, deterministic, seed, n_laps: (
+        {'clean': True, 'lap_times_s': [first_lap], 'wall_s': 9.}, None))
+    monkeypatch.setattr(J, 'stochastic_laps', lambda m, env, e: [
+        {'seed': i, 'clean': i != 2, 'lap_times_s': [86. + i / 10], 'termination': 'off_track' if i == 2 else
+         'lap_complete', 'end_s_track': 1060.} for i in range(8)] if cur['f'] == 'policy_20k.pt' else [])
+    spec = {'job_id': 'rs0', 'group': 'a3d1r', 'name': 'a2hold_lookup02', 'seed': 15, 'source': src}
+    return spec, ctx, key
+
+
+def test_rescore_snapshot_success(tmp_path, monkeypatch):
+    spec, ctx, _ = rescore_world(tmp_path, monkeypatch)
+    out = tmp_path / 'out'
+    out.mkdir()
+    r = rescore.rescore_snapshot(spec, ctx, out, log=lambda m: None)
+    saved = json.loads((out / 'result.json').read_text())
+    assert saved['job'] == 'rs0' and saved['step'] == 20_000 and saved['repro_check']['identical']
+    assert r['label']['reliable'] and r['label']['attempts'] == 8 and r['policy_sha256'] == 'p20'
+    assert saved['report_stored']['termination'] == 'off_track' and saved['report_stored']['end_s_track'] == 1061.
+
+
+def test_rescore_snapshot_refuses(tmp_path, monkeypatch):
+    spec, ctx, key = rescore_world(tmp_path, monkeypatch, first_lap=86.6)
+    with pytest.raises(ValueError, match='does not reproduce'):
+        rescore.rescore_snapshot(spec, ctx, tmp_path, log=print)
+    key['k'] = 'other'
+    with pytest.raises(ValueError, match='setup tables differ'):
+        rescore.rescore_snapshot(spec, ctx, tmp_path, log=print)
+    ctx.report_start = {'start_s': 1., 'start_speed': 2.5}
+    with pytest.raises(ValueError, match='reporting start differs'):
+        rescore.rescore_snapshot(spec, ctx, tmp_path, log=print)

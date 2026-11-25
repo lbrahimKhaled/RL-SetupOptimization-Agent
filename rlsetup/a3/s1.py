@@ -150,7 +150,19 @@ def protocol_of(diag, sources, base, protocol):
             'label_rule': LABEL_RULE, 'base_config_sha256': sha256_json(base),
             'source_lists': [{'path': p, 'list_hash': h, 'sha256': f} for p, h, f in lists],
             'd2': {'setups': D2_SETUPS, 'seeds': D2_SEEDS, 'checkpoints': D2_CHECKPOINTS},
-            'd3': {'seeds': D3_SEEDS}, 'window_m': list(C.SnapshotScoring().window_m)}
+            'd3': {'seeds': D3_SEEDS}, 'window_m': list(C.SnapshotScoring().window_m),
+            'kstar': kstar_doc()}
+
+
+def kstar_doc():
+    """The K* rule and its thresholds (kstar.frozen_doc), frozen with every S1 manifest (architect check §5.2)."""
+    from .kstar import frozen_doc
+    return frozen_doc()
+
+
+def frozen_clean_rates(frozen_rows):
+    """{setup: clean rate of its frozen (step 0) D-1 label}, the reference of K* rule (ii)."""
+    return {r['setup']: r['clean_rate'] for r in frozen_rows if int(r['step']) == 0}
 
 
 def manifest_sha256(specs, protocol):
