@@ -1,6 +1,6 @@
 """A2 pilot scorer (rlsetup/a2): setup mapping, feasibility gate, per-setup tables with R5's corner topology,
 alpha frozen in the fine-tune, J labelling, job ids. Needs the sf70h_f1 car (ocd_first_lap-f1 worktree on
-PYTHONPATH) and the actor-a1 worktree (critic knobs); skipped otherwise.
+PYTHONPATH) and the R5 model; skipped otherwise.
 Run: PYTHONPATH=<ocd_first_lap-f1>:. .venv/bin/python -m pytest -q tests/test_a2_pilot.py
 """
 import json
@@ -15,8 +15,8 @@ if 'sf70h_f1' not in getattr(ocd_cars, 'CARS', {}):
 
 from rlsetup.a2 import config as C, setup_map, critic_link, job as J, joblist   # noqa: E402
 
-if not C.ACTOR_WORKTREE.exists() or not C.R5_MODEL_DIR.exists():
-    pytest.skip('actor worktree or R5 model missing', allow_module_level=True)
+if not C.R5_MODEL_DIR.exists():
+    pytest.skip('R5 model missing', allow_module_level=True)
 
 
 @pytest.fixture(scope='module')
@@ -41,9 +41,13 @@ def world(r5, tmp_path_factory):
 
 
 # --- setup mapping ------------------------------------------------------------------------------------------------
-def test_critic_link_resolves_actor_worktree():
+def test_critic_link_resolves_this_repo():
+    """A3 S0: no path hack, rlsetup.critic is this repo's package."""
+    import rlsetup
+    from rlsetup.provenance import REPO_ROOT
     k = critic_link.knobs()
-    assert k.__file__.startswith(str(C.ACTOR_WORKTREE))
+    assert k.__file__.startswith(str(REPO_ROOT / 'rlsetup' / 'critic'))
+    assert rlsetup.__path__ == [str(REPO_ROOT / 'rlsetup')]
     assert len(critic_link.knob_order()) == 15
 
 

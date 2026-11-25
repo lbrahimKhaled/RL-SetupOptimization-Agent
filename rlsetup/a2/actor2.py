@@ -108,9 +108,7 @@ def lam_of(alpha, r, G):
 
 def optimise(score, inits, anchors_bc, lam, k_ref, cfg):
     """Batched (rows independent): returns pre-projection P (n, 15)."""
-    from . import critic_link
-    critic_link.attach()
-    from rlsetup.actor.model import penalties
+    from ..actor.model import penalties
     torch.manual_seed(0)
     p = torch.as_tensor(np.clip(inits, -1., 1.), dtype=torch.float32).requires_grad_(True)
     a = torch.as_tensor(anchors_bc, dtype=torch.float32)
@@ -135,10 +133,8 @@ def rank_setups(stable):
 def update(score, stable, inits_by_seed, r, feasible_fn, measured_P, incumbent_p, cfg=Actor2Config(), log=print):
     """One actor update. stable: dataset.setup_table rows; inits_by_seed {seed: p (15,)}; feasible_fn(P) -> bool (n,);
     measured_P (m, 15) every driven setup. Returns (proposals, perturbations, info)."""
-    from . import critic_link
-    critic_link.attach()
-    from rlsetup.actor.train import k_ref_of
-    from rlsetup.actor.anchors import project
+    from ..actor.train import k_ref_of
+    from ..actor.anchors import project
     ranked = rank_setups(stable)
     n_anchor = min(len(ranked), max(cfg.top_min, int(math.ceil(cfg.top_frac * len(ranked)))))
     use = ranked[:min(len(ranked), n_anchor + cfg.n_fill)]

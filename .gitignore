@@ -28,3 +28,7 @@ comparison/figures/*.mp4
 
 # AC TCP shared secrets (rlsetup.assetto.distributed --token-file)
 *.key
+
+# Public usernames in scraped setup data and raw track sources: never in git.
+setup_data/
+data/tracks_extra/raw/

@@ -1,7 +1,7 @@
 """Setup mapping and feasibility gate (spec §2.1, decision 0.5: all 15 critic knobs are set for every setup).
 
 p (15, normalised to [-1, 1] with `ocd_lap.car_setup.KNOB` bounds, critic KNOB_ORDER) -> physical knobs
-(`rlsetup.critic.knobs.denormalise`, actor-a1 worktree) -> the R5 setup (`bcn_f1_best`) with those 15 knobs
+(`rlsetup.critic.knobs.denormalise`) -> the R5 setup (`bcn_f1_best`) with those 15 knobs
 replaced (`Setup.replace`). A knob whose physical value is within `snap_rel_tol` (relative) of R5's takes R5's exact
 value, so the R5 control is literally the R5 setup (normalise/denormalise is not bit-exact). Knobs outside the 15
 (dampers, heave incl. heave_freq_front_hz 10 Hz outside its KNOB bound, final drive, preload, packers) stay at R5.

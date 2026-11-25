@@ -12,12 +12,12 @@ from pathlib import Path
 import re
 from ..provenance import REPO_ROOT, sha256_file
 
-ACTOR_WORKTREE = Path(os.environ.get('A2_ACTOR_WORKTREE', REPO_ROOT.parent / 'RL-SetupOptimization-Agent-actor'))   # branch actor-a1, read-only
 OCD_F1_WORKTREE = Path(os.environ.get('A2_OCD_F1_WORKTREE', Path.home() / 'Desktop/RESEARCH/ocd_first_lap-f1'))            # car sf70h_f1
 R5_MODEL_DIR = REPO_ROOT / 'models_main/bcn_f1_r5_step7000k/seed0'                          # read-only
 CRITIC_BUNDLE = REPO_ROOT / 'runs/critic_c3/bundles_20261122_final/T0_E_critic1.pt'          # C3 critic 1, T0|E
 C3_DATA_DIR = REPO_ROOT / 'runs/critic_c3/data/20261122_141106Z'                             # the bundle's build
 OUT_ROOT = REPO_ROOT / 'runs/a2_pilot'
+A1_PROPOSALS = REPO_ROOT / 'runs/actor_a1/deliver_20261123_120856Z/proposals.json'   # A1 delivery (round-1 C1, round-2 QSS)
 
 
 @dataclass(frozen=True)
@@ -59,6 +59,20 @@ class EvalConfig:
 
 
 @dataclass(frozen=True)
+class SnapshotScoring:
+    """A3 S1 protocol (docs/specs/A3_single_track_final.md §3, K* rule 1-4). When set on A2Config, a job scores EVERY
+    fine-tune snapshot (a no-fine-tune job: step 0 = the frozen source driver) with the deterministic reporting episode
+    and the 7-clean-in-30 stochastic label (labels.label7; EvalConfig.sto_until_clean / sto_max must be 7 / 30). No
+    selection episode and no kept snapshot (rule 3). Diagnostics logged per snapshot (D-2): the reporting trace, e /
+    speed / edge margin on `window_m`, and the mean-action drift from the source policy on a fixed state set; per job:
+    the training-episode failure positions."""
+    window_m: tuple = (990., 1131.)   # [m, Track.path s] after U1 (737-990 m), before U2 (1,131 m): the ~1,060 m
+                                      # det failure (spec §1, 'Selection-episode failures')
+    drift_every: int = 10             # fixed state set = every 10th observation of the frozen source driver's det 1-lap
+                                      # episode on its own (native) setup from the reporting start (PLACEHOLDER stride)
+
+
+@dataclass(frozen=True)
 class DriverSource:
     """Saved driver and its matching training configuration, frozen by content hash."""
 
@@ -97,11 +111,14 @@ class A2Config:
     snap_rel_tol: float = 1e-9                # a knob within this relative distance of R5's value takes R5's exact value
     n_seed_pool: int = 5                      # A10: non-control jobs use seed (job index mod 5)
     driver: DriverSource | None = None       # legacy R5 when omitted
+    scoring: SnapshotScoring | None = None   # A3 S1 snapshot scoring; None = the A2 selection protocol
 
     def to_dict(self):
         d = asdict(self)
         if self.driver is None:
             del d['driver']                    # preserve existing R5 job IDs and manifest hashes
+        if self.scoring is None:
+            del d['scoring']                   # preserve existing A2 job IDs and manifest hashes
         return d
 
 
@@ -113,4 +130,6 @@ def smoke_config(total_steps=6000, checkpoints=(5600, 6000)) -> A2Config:
 def config_from_dict(d) -> A2Config:
     return A2Config(finetune=FineTuneConfig(**{**d['finetune'], 'checkpoints': tuple(d['finetune']['checkpoints'])}),
                     eval=EvalConfig(**d['eval']), snap_rel_tol=d['snap_rel_tol'], n_seed_pool=d['n_seed_pool'],
-                    driver=DriverSource(**d['driver']) if 'driver' in d else None)
+                    driver=DriverSource(**d['driver']) if 'driver' in d else None,
+                    scoring=(SnapshotScoring(**{**d['scoring'], 'window_m': tuple(d['scoring']['window_m'])})
+                             if 'scoring' in d else None))

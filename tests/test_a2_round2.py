@@ -1,5 +1,5 @@
 """A2 round 2 (rlsetup/a2: labels, stochastic_laps, critic2, actor2, qss_batch). The pure parts run anywhere; the
-parts that map setups need the sf70h_f1 car and the actor-a1 worktree and are skipped otherwise.
+parts that map setups need the sf70h_f1 car and are skipped otherwise.
 Run: PYTHONPATH=<ocd_first_lap-f1>:. .venv/bin/python -m pytest -q tests/test_a2_round2.py
 """
 import math
@@ -180,9 +180,6 @@ def test_ball_project_and_radius_schedule():
 
 def test_optimise_moves_toward_better_score_within_bc():
     pytest.importorskip('ocd_lap.aero_map')
-    from rlsetup.a2.config import ACTOR_WORKTREE
-    if not ACTOR_WORKTREE.exists():
-        pytest.skip('actor worktree missing')
 
     class Lin:                                   # y_drv_hat = -p_0 (larger p_0 = faster)
         def np(self, P, k=0):

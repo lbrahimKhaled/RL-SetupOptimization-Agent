@@ -81,7 +81,6 @@ class ResidualActor(nn.Module):
 
 
 def load_a1(spec):
-    critic_link.attach()
     from rlsetup.actor.bundle import ActorBundle
     from rlsetup.critic.c3_bundle import C3Bundle
     for key in ('path', 'critic_path'):

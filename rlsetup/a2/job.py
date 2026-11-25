@@ -11,6 +11,9 @@ J [s] = mean of the completed flying laps of the kept snapshot's reporting episo
 'partial' (1-4), 'undrivable' (0, J = NaN), 'infeasible' (gate failed, not driven).
 Every evaluation episode starts at the speed for the source driver's original setup (A7).
 
+A3 S1 (A2Config.scoring set, config.SnapshotScoring): no selection episode, no kept snapshot; every snapshot gets the
+reporting episode and the 7-clean-in-30 stochastic label (`run_scored`), plus the D-2 diagnostics.
+
 Determinism (A4): one process, torch 1 thread, CPU; `model.set_random_seed(seed)` seeds python / numpy / torch, the
 action space and the 4 envs (seed + i at the first reset); stochastic evaluation laps use torch seed k inside a
 context that restores the RNG. Remaining nondeterminism: none known on CPU (checked by running a job twice).
@@ -193,17 +196,21 @@ def finetune(ctx, setup, qss, table, seed, out, log):
     alpha0, steps0, upd0 = model.alpha, int(model.num_timesteps), int(model._n_updates)
     snaps, timing = {}, []
     stats = {'episodes': 0, 'terminal_failures': 0}
+    failures = [] if ctx.a2.scoring is not None else None     # A3 D-2: training-episode failure positions
 
     class Snap(BaseCallback):
         def _on_training_start(self):
             self.t0 = time.perf_counter()
 
         def _on_step(self):
-            for info, done in zip(self.locals['infos'], self.locals['dones']):
+            n = self.model.num_timesteps - steps0
+            for i, (info, done) in enumerate(zip(self.locals['infos'], self.locals['dones'])):
                 if done:
                     stats['episodes'] += 1
                     stats['terminal_failures'] += int(info.get('termination') in TERMINAL_FAILURES)
-            n = self.model.num_timesteps - steps0
+                    if failures is not None and info.get('termination') in TERMINAL_FAILURES:
+                        failures.append({'step': int(n), 'env': i, 'termination': info['termination'],
+                                         's_track_m': float(info['s_track']), 'progress_m': float(info['progress_m'])})
             for c in ft.checkpoints:
                 if n >= c and c not in snaps:
                     snaps[c] = {k: v.detach().clone() for k, v in self.model.policy.state_dict().items()}
@@ -227,6 +234,8 @@ def finetune(ctx, setup, qss, table, seed, out, log):
               'crash_horizon': rb.crash_horizon, 'crash_factor': rb.crash_factor,
               'min_train_transitions': model.min_train_transitions,
               'retry_on': [bool(e._retry_on) for e in vec.venv.envs], **stats}
+    if failures is not None:
+        record['training_failures'] = failures
     vec.close()
     return snaps, record
 
@@ -262,6 +271,8 @@ def run_job(spec, a2cfg, out, ctx=None, log=print):
     res['tables'] = tinfo
     res['starts'] = {'report': ctx.report_start, 'select': ctx.select_start}
     e = a2cfg.eval
+    if a2cfg.scoring is not None:
+        return run_scored(spec, a2cfg, out, ctx, setup, qss, table, res, t_job, log)
     rep_env = ctx.eval_env(setup, qss, table, e.report_laps, ctx.report_start)
     sel_env = ctx.eval_env(setup, qss, table, e.select_laps, ctx.select_start)
     sto_env = ctx.eval_env(setup, qss, table, 1, ctx.report_start)
@@ -305,5 +316,100 @@ def run_job(spec, a2cfg, out, ctx=None, log=print):
         'wall_s': time.perf_counter() - t_job})
     if a2cfg.driver is None:
         res['r5_model'] = R5_MODEL_DIR.name
+    write_json(out / 'result.json', res)
+    return res
+
+
+# --- A3 S1: every snapshot scored (config.SnapshotScoring) ---------------------------------------------------------
+TRACE_SAVE = ('s', 'speed', 'e', 'time_s', 'lap_index', 'track_position', 'track_width')
+
+
+def window_stats(trace, window_m, half_width_m):
+    """Per timed lap (trace lap_index >= 1) on window_m = (s0, s1) [m, Track.path s]: number of decisions, e [m] min /
+    max / mean (+ = left of the line, env e_ref), speed [m/s] min / mean, edge margin [m] min
+    ((1 - |track_position|) w / 2 - half car width, evaluate.edge_margin). A lap that never reaches the window is absent."""
+    from ..driving.evaluate import edge_margin
+    s, li = np.asarray(trace['s'], float), np.asarray(trace['lap_index'])
+    out = []
+    for lap in sorted(set(int(x) for x in li if x >= 1)):
+        m = (li == lap) & (s >= window_m[0]) & (s <= window_m[1])
+        if not m.any():
+            continue
+        e, v = np.asarray(trace['e'], float)[m], np.asarray(trace['speed'], float)[m]
+        em = edge_margin(np.asarray(trace['track_position'], float)[m], np.asarray(trace['track_width'], float)[m],
+                         half_width_m)
+        out.append({'lap_index': lap, 'n': int(m.sum()), 'e_min_m': float(np.nanmin(e)), 'e_max_m': float(np.nanmax(e)),
+                    'e_mean_m': float(np.nanmean(e)), 'speed_min_mps': float(np.nanmin(v)),
+                    'speed_mean_mps': float(np.nanmean(v)), 'edge_margin_min_m': float(np.nanmin(em))})
+    return out
+
+
+def mean_actions(policy, obs):
+    """Deterministic actions tanh(mu(obs)) (n, 3) of an SB3 SAC policy / actor on a fixed observation batch."""
+    from ..driving.evaluate import actor_of
+    actor = actor_of(policy)
+    with th.no_grad():
+        mean, _, _ = actor.get_action_dist_params(th.as_tensor(np.asarray(obs, np.float32), device=actor.device))
+    return th.tanh(mean).cpu().numpy().astype(np.float64)
+
+
+def action_drift(a, a0):
+    """Drift of actions a (n, 3) from the source's a0 (n, 3): mean |da| per action dim, mean and max ||da||_2."""
+    d = np.asarray(a, float) - np.asarray(a0, float)
+    n = np.linalg.norm(d, axis=1)
+    return {'mean_abs_per_dim': np.mean(np.abs(d), axis=0).tolist(), 'mean_l2': float(np.mean(n)),
+            'max_l2': float(np.max(n))}
+
+
+def drift_state_set(ctx, em, every):
+    """Fixed state set (SnapshotScoring.drift_every): observations of the frozen source driver's det 1-lap episode on
+    its own setup (ctx.r5_setup, ctx.qss_r5 / ctx.table_r5) from the reporting start; the same in every job."""
+    import hashlib
+    env = ctx.eval_env(ctx.r5_setup, ctx.qss_r5, ctx.table_r5, 1, ctx.report_start)
+    _, rp = run_episode(em, env, deterministic=True, seed=ctx.a2.eval.det_seed, n_laps=1)
+    obs = np.ascontiguousarray(rp.observations[::every], np.float32)
+    return obs, {'n': int(len(obs)), 'every': int(every), 'source_decisions': int(rp.decisions),
+                 'sha256': hashlib.sha256(obs.tobytes()).hexdigest()}
+
+
+def run_scored(spec, a2cfg, out, ctx, setup, qss, table, res, t_job, log):
+    """A3 S1 job body after the feasibility gate and tables (run_job): frozen report (logged extra), fine-tune (if any),
+    then per snapshot: reporting episode + its trace and window stats, 7-clean-in-30 stochastic label, action drift."""
+    from ..runs import write_json
+    from .labels import label7, N_CLEAN, CAP
+    e, sc = a2cfg.eval, a2cfg.scoring
+    if (e.sto_until_clean, e.sto_max) != (N_CLEAN, CAP):
+        raise ValueError(f'A3 scoring needs the {N_CLEAN}-clean-in-{CAP} label: eval has {e.sto_until_clean} / {e.sto_max}')
+    rep_env = ctx.eval_env(setup, qss, table, e.report_laps, ctx.report_start)   # shared, as in the A2 path
+    em = ctx.eval_model()
+    source_policy = {k: v.detach().clone() for k, v in em.policy.state_dict().items()}
+    obs, res['drift_states'] = drift_state_set(ctx, em, sc.drift_every)
+    a0 = mean_actions(em.policy, obs)
+    res['frozen_report'], _ = run_episode(em, rep_env, deterministic=True, seed=e.det_seed, n_laps=e.report_laps)
+    log(f"frozen report: {res['frozen_report']['flying_s']} {res['frozen_report']['termination']}")
+    if spec['finetune']:
+        snaps, res['finetune_record'] = finetune(ctx, setup, qss, table, spec['seed'], out, log)
+    else:
+        snaps = {0: source_policy}
+    scored = []
+    for c in sorted(snaps):
+        em.policy.load_state_dict(snaps[c])
+        rep, rp = run_episode(em, rep_env, deterministic=True, seed=e.det_seed, n_laps=e.report_laps)
+        tf = f'report_trace_{c // 1000}k.npz'
+        np.savez_compressed(out / tf, **{k: rp.trace[k] for k in TRACE_SAVE}, actions=rp.trace['actions'])
+        sto = stochastic_laps(em, ctx.eval_env(setup, qss, table, 1, ctx.report_start), e)   # fresh env per
+        lab = label7(sto)                                       # snapshot, as the A2 kept snapshot and D-1 rescoring
+        scored.append({'step': c, 'policy_sha256': policy_digest(em.policy), 'report': rep, 'trace_file': tf,
+                       'window': window_stats(rp.trace, sc.window_m, ctx.cfg.eval.car_half_width_m),
+                       'drift': action_drift(mean_actions(em.policy, obs), a0), 'stochastic': sto, 'label': lab})
+        log(f"{c}: report {rep['flying_s']} {rep['termination']}; label {lab['n_clean']} clean in {lab['attempts']} "
+            f"mean7 {lab['mean7_s']}")
+    res.update({
+        'protocol': 'a3-s1', 'snapshots': scored, 'status': 'scored', 'J': math.nan,
+        'J_by_step': {str(x['step']): x['report']['mean_flying_s'] for x in scored},
+        'n_flying_by_step': {str(x['step']): x['report']['n_flying'] for x in scored},
+        'label_by_step': {str(x['step']): x['label']['mean7_s'] for x in scored},
+        'qss_lap_s': res['tables']['qss_lap_s'], 'line_qss_lap_s': res['tables']['line_qss_lap_s'],
+        'wall_s': time.perf_counter() - t_job})
     write_json(out / 'result.json', res)
     return res

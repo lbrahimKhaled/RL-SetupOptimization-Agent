@@ -11,6 +11,8 @@
     status       --list L ...                    one line per job
 Options: --root (default runs/a2_pilot; --smoke -> runs/a2_pilot/smoke, short fine-tune).
 Alternate driver jobs freeze the saved config and checkpoint in each job's config.driver object.
+A3 S1 (scripts/a3_s1.py) runs its lists through `run`: jobs with config.scoring score every snapshot (job.run_scored);
+jobs with kind 'rescore_snapshot' re-score a stored snapshot (rescore.rescore_snapshot).
 While a `scripts/actor_a1.py` process is alive, at most --procs jobs run; otherwise up to --procs-max (A18).
 """
 import argparse
@@ -49,8 +51,11 @@ def provenance(ctx=None):
     from rlsetup.a2 import critic_link
     import hashlib
     a2_src = {str(p.relative_to(REPO)): sha256_file(p) for p in sorted((REPO / 'rlsetup/a2').glob('*.py'))}
-    for source in ('scripts/a2_pilot.py', 'scripts/a2_round2.py'):
-        a2_src[source] = sha256_file(REPO / source)
+    for p in sorted((REPO / 'rlsetup/a3').glob('*.py')):
+        a2_src[str(p.relative_to(REPO))] = sha256_file(p)
+    for source in ('scripts/a2_pilot.py', 'scripts/a2_round2.py', 'scripts/a3_s1.py'):
+        if (REPO / source).exists():
+            a2_src[source] = sha256_file(REPO / source)
     driver = ({'r5_last_zip_sha256': sha256_file(C.R5_MODEL_DIR / 'checkpoints/last.zip')}
               if ctx is None else {'driver': ctx.a2.to_dict()['driver']})
     return {'repo': git_state(REPO), 'a2_sources_sha256': a2_src,
@@ -125,7 +130,11 @@ def load_specs(paths):
 
 def validate_job_id(spec):
     config = spec.get('config', {})
-    if 'driver' in config:
+    if spec.get('kind') == 'rescore_snapshot':          # A3 S1 D-1 (rlsetup.a2.rescore.rescore_snapshot)
+        from rlsetup.a2.rescore import rescore_id
+        if spec['job_id'] != rescore_id(spec['source'], config, spec.get('tag', '')):
+            raise SystemExit(f'Job {spec["job_id"]} does not match its frozen source snapshot and configuration')
+    elif 'driver' in config:
         from rlsetup.a2.joblist import job_id
         expected = job_id(spec['physical'], spec['seed'], spec['finetune'], config, spec.get('tag', ''))
         if spec['job_id'] != expected:
@@ -151,7 +160,13 @@ def cmd_job(args):
         logf.write(f'{now()} {msg}\n')
         logf.flush()
     log(f"start {spec['group']} {spec['name']} seed {spec['seed']}")
-    res = run_job(spec, a2cfg, out, ctx=ctx, log=log)
+    if spec.get('kind') == 'rescore_snapshot':
+        import torch as th
+        from rlsetup.a2.rescore import rescore_snapshot
+        th.set_num_threads(a2cfg.finetune.torch_threads)
+        res = rescore_snapshot(spec, ctx, out, log=log)
+    else:
+        res = run_job(spec, a2cfg, out, ctx=ctx, log=log)
     log(f"done status {res['status']} J {res['J']} wall {res['wall_s']:.0f} s")
 
 

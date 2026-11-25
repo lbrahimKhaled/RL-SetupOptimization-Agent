@@ -44,7 +44,7 @@ POOL = {2: (5, 6), 3: (7, 8), 4: (9, 10)}      # B15: R5 control seeds per round
 FIRST_ROUND, LAST_ROUND = min(POOL), max(POOL)  # B17 hard cap
 QSS_GATE_SCOPE = 'actor region excluding the space-filling sample (f)'
 CONFIRM_SEED0 = 11                              # confirmation seeds beyond the pool: 11, 12, ... (fresh per setup)
-A1_PROPOSALS = C.ACTOR_WORKTREE / 'runs/actor_a1/deliver_20261123_120856Z/proposals.json'
+A1_PROPOSALS = C.A1_PROPOSALS
 
 
 def r1_specs():
@@ -253,7 +253,7 @@ def cmd_qss_list(args):
         top5 = sorted([s for s in st if not s['is_r5']], key=lambda s: s['y_drv'])[:5]
         clean = [(s['name'], s['p']) for s in st]
         pts, rej, counts = qss_batch.initial_batch(base, snap, [(s['name'], s['p']) for s in top5], clean,
-                                                    C.ACTOR_WORKTREE / 'runs/actor_a1/deliver_20261123_120856Z/proposals.json')
+                                                    A1_PROPOSALS)
         extra = {'top5': [(s['name'], s['y_drv']) for s in top5], 'n_clean_centres': len(clean)}
     else:
         top3 = previous_summary(k)['top3_for_qss']
