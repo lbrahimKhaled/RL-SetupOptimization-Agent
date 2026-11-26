@@ -89,6 +89,9 @@ lengths). Ibrahim chose **K* = 10k** (more stable at T2, 0.96 rank agreement wit
 (5) S4 (26 Nov 17:50Z, Ibrahim, for speed): methods cut to **RL, CMA-ES, TuRBO-1**; local random search and QSS-CMA
 dropped mid-run. Their kept results and states were cloned from runs/a2_pilot/a3_s4 into runs/a2_pilot/a3_s4b (new
 protocol, same seeds and job ids); dropped methods' partial results stay in a3_s4 for reference only.
+(6) S5 (27 Nov, Ibrahim): QSS-CMA is in S5 (its search was complete in a3_s4). QSS-CMA r4 has no valid pick under
+the §5 rule (every QSS-top setup had an unreliable label): no pick, N_bar not reached, its contrast uses 4 repeats.
+A final setup that is unreliable in S5 counts as a loss for its repeat in the 3-of-5 tally.
 (3) A3 is a testing/finalization stage before the major training. Results go to docs/results; no thesis text.
 
 ## 1. Evidence checked for this spec
