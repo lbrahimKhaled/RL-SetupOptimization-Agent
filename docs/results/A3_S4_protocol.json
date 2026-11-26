@@ -1,6 +1,6 @@
 {
  "list_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
- "manifest_sha256": "4d710cc5f5cb0670b80f6507c65a611af0f1d7ce0c86d8dcc8c5392a045ef072",
+ "manifest_sha256": "939e2d807d47292fd68121c41e8b22454f7ac5f7888e7f71d141a50e768c3950",
  "n_jobs": 0,
  "protocol": {
   "stage": "A3 S3",
@@ -19,9 +19,7 @@
   "methods": [
    "rl",
    "cmaes",
-   "turbo",
-   "local",
-   "qsscma"
+   "turbo"
   ],
   "repeats": [
    0,
@@ -348,11 +346,11 @@
   }
  },
  "jobs": [],
- "created_utc": "2026-11-26 10:27:33Z",
+ "created_utc": "2026-11-26 17:53:42Z",
  "provenance": {
   "repo": {
    "path": "/Users/ibrahimkhaled/Documents/RL-SetupOptimization-Agent-a2",
-   "commit": "21cc2046e78ab227b1245dceb3e7554aa66aa460",
+   "commit": "d8e0446f5dcedf727b171f5df0501438ff5a7f80",
    "dirty": false,
    "untracked": true,
    "diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -392,7 +390,7 @@
   "code_state": {
    "rlsetup": {
     "path": "/Users/ibrahimkhaled/Documents/RL-SetupOptimization-Agent-a2",
-    "commit": "21cc2046e78ab227b1245dceb3e7554aa66aa460",
+    "commit": "d8e0446f5dcedf727b171f5df0501438ff5a7f80",
     "dirty": false,
     "untracked": true,
     "diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -424,6 +422,6 @@
    "numpy": "2.5.0"
   },
   "python": "3.12.13 (main, Mar  3 2026, 12:39:30) [Clang 21.0.0 (clang-2100.0.123.102)]",
-  "created_utc": "2026-11-26 10:27:34Z"
+  "created_utc": "2026-11-26 17:53:43Z"
  }
 }

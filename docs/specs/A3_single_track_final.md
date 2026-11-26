@@ -86,6 +86,9 @@ lower than X's in **at least 3 of the 5** paired repeats; losses in the other re
 (4) S1 (25 Nov, runs/a2_pilot/a3_s1): rule STOP on (ii) only (single fine-tune seeds collapse the clean rate at both
 lengths). Ibrahim chose **K* = 10k** (more stable at T2, 0.96 rank agreement with the A2 labels, 1.7x cheaper; 20k is
 0.18 s faster but 25 vs 6 det T2 failures). Bad seeds are handled by the 7-clean-in-30 label.
+(5) S4 (26 Nov 17:50Z, Ibrahim, for speed): methods cut to **RL, CMA-ES, TuRBO-1**; local random search and QSS-CMA
+dropped mid-run. Their kept results and states were cloned from runs/a2_pilot/a3_s4 into runs/a2_pilot/a3_s4b (new
+protocol, same seeds and job ids); dropped methods' partial results stay in a3_s4 for reference only.
 (3) A3 is a testing/finalization stage before the major training. Results go to docs/results; no thesis text.
 
 ## 1. Evidence checked for this spec
