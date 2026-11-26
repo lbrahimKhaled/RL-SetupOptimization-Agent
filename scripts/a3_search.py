@@ -14,8 +14,12 @@ Needs the sf70h_f1 car, and pycma 4.6.0 for cmaes / qsscma:
     status                     per run: batches done, H(n), final pick
     curves [--final-extra F]   S5-curve hook: the H(n) re-test list on seeds 900-903 (written, not run); S5-final
                                setups = every run's final pick (+ the physical vectors in JSON file F)
-Methods: cmaes, turbo, local (driven, B = 48) and qsscma (QSS search, 16 driven incl. batch 1). The RL agent is S4.
-Root: runs/a2_pilot/a3_s3 (smoke: runs/a2_pilot/a3_s3_smoke). State: <root>/state/<method>_r<r>/, round job lists:
+    prepare [--procs-max 8]    before S4, no driven job: the A3 QSS batch (built by rule, hashed, QSS laps on a
+                               process pool), the zero-driven guesses Z_RL and Z_QSS, and the S4a arm; written once to
+                               runs/a2_pilot/a3_s4_prep and verified afterwards. `run` with 'rl' needs it and hashes
+                               it (with the §7 bars and rules) into <root>/protocol.json at the first launch.
+Methods: rl (spec §6), cmaes, turbo, local (driven, B = 48) and qsscma (QSS search, 16 driven incl. batch 1).
+Root: runs/a2_pilot/a3_s4 (smoke: runs/a2_pilot/a3_s3_smoke). State: <root>/state/<method>_r<r>/, round job lists:
 <root>/lists/round_b<b>.json, jobs: <root>/jobs/.
 """
 import argparse
@@ -28,16 +32,23 @@ import numpy as np
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / 'scripts'))
-from rlsetup.a3 import s1, search, baselines, curves     # noqa: E402
+from rlsetup.a3 import s1, search, baselines, curves, rl, qss3, ensemble     # noqa: E402
 from rlsetup.runs import read_json, write_json   # noqa: E402
 import a2_pilot                      # noqa: E402
 
 K_STAR = 10_000                      # Ibrahim, 25 Nov 2026 (spec §0b (4))
 GROUP, TAG = 'a3s3', 'a3-s3'
-ROOT = s1.C.OUT_ROOT.resolve() / 'a3_s3'
+ROOT = s1.C.OUT_ROOT.resolve() / 'a3_s4'
 SMOKE_ROOT = s1.C.OUT_ROOT.resolve() / 'a3_s3_smoke'
+PREP = s1.C.OUT_ROOT.resolve() / 'a3_s4_prep'
 S1_ANALYSIS = s1.ROOT / 'analysis/s1_analysis.json'
+S4A_RESULT = s1.C.OUT_ROOT.resolve() / 'a3_s4a/s4a_result.json'
 A2_ROUND1 = s1.C.OUT_ROOT.resolve() / 'lists/round1_c234.json'
+A1_SPEC_SOURCE = s1.FINALIZE / 'local_actor/screen.json'       # the A1 delivery (seed 0) used by the A2 local actor
+A1_ANCHOR = 'a1_median_seed0'                                   # the A1 Barcelona proposal used in A2 (S1 D-2 name)
+ALL_METHODS = ('rl',) + baselines.METHODS
+RUNTIME = None                       # rl.Runtime of this process (bound to RL agents after unpickling)
+RL_PREP = None                       # the prepare outputs (QSS rows, arm) when 'rl' runs
 
 
 # --- protocol ----------------------------------------------------------------------------------------------------------
@@ -59,7 +70,25 @@ def protocol(args, base, prot, batch1):
             'cma_version': baselines.CMA_VERSION, 'turbo': baselines.TURBO,
             'qsscma': {'popsize': baselines.QSSCMA_POPSIZE, 'generations': baselines.QSSCMA_GENERATIONS,
                        'top': baselines.QSSCMA_TOP, 'dedupe': baselines.QSSCMA_DEDUPE},
-            'batch1': [{'name': b['name'], 'physical': b['physical']} for b in batch1]}
+            'batch1': [{'name': b['name'], 'physical': b['physical']} for b in batch1],
+            **({'s4': s4_protocol()} if 'rl' in args.methods else {})}
+
+
+def s4_protocol():
+    """What the S4 manifest freezes beyond the S3 protocol (spec §6-§7): bars, rules, seeds, the prepare outputs."""
+    from dataclasses import asdict
+    from rlsetup.provenance import sha256_file
+    prep = read_json(PREP / 'prep.json')
+    return {'bar_s': curves.BAR_S, 'delta_s': curves.DELTA_S, 'claim_min_repeats': curves.CLAIM_MIN_REPEATS,
+            'reach_rule': curves.__doc__, 'curve_seeds': list(curves.CURVE_SEEDS),
+            'final_seeds': list(curves.FINAL_SEEDS), 'g_driven': list(curves.G_DRIVEN),
+            'g_qsscma': list(curves.G_QSSCMA), 'rl_config': asdict(rl_config()), 'ensemble': asdict(ensemble.EnsembleConfig()),
+            'prep': prep, 'prep_sha256': sha256_file(PREP / 'prep.json')}
+
+
+def rl_config():
+    from dataclasses import replace
+    return replace(rl.RLConfig(), arm=read_json(PREP / 'prep.json')['s4a']['arm'])
 
 
 def budget_of(args, method):
@@ -166,6 +195,15 @@ class Run:
 
     def load_method(self, b, phase):
         self.method = pickle.loads((self.dir / f'method_b{b}_{phase}.pkl').read_bytes())
+        if hasattr(self.method, 'bind'):
+            self.method.bind(RUNTIME)
+
+
+def new_method(name, r, x0, sigma_seed, cma_module=None):
+    if name == 'rl':
+        return rl.RLAgent(r, sigma_seed, RL_PREP['qss_rows'], RL_PREP['config'],
+                          RL_PREP.get('ens_cfg', ensemble.EnsembleConfig())).bind(RUNTIME)
+    return baselines.make_method(name, r, x0, sigma_seed, cma_module=cma_module)
 
     def planned(self, b):
         return self.st.batches[str(b)]['proposals']
@@ -202,7 +240,7 @@ def plan_batch(run, b, env, batch1, sigma_seed, qss_fn, cma_module=None):
         if h is None:
             raise SystemExit(f'{st.method} r{r}: no reliable setup after {n} evaluations')
         if b == 2:
-            run.method = baselines.make_method(st.method, r, h['p'], sigma_seed, cma_module=cma_module)
+            run.method = new_method(st.method, r, h['p'], sigma_seed, cma_module=cma_module)
         else:
             run.load_method(b - 1, 'told')
         run.method.begin_batch(b, st.evals, h['p'])
@@ -245,7 +283,7 @@ def tell_batch(run, b, results):
         st.evals.append({'j': x['j'], 'batch': b, 'seed': x['seed'], 'p': x['p'], 'physical': x['physical'],
                          'key': setup_key(x['physical']), 'job_id': x['job_id'], 'label_s': lab, 'clean': clean,
                          'crashed': results.get(x['job_id']) is None, 'repaired': x.get('repaired', False),
-                         'source': x.get('source')})
+                         'source': x.get('source'), 'qss_s': (results.get(x['job_id']) or {}).get('qss_lap_s')})
     if 2 <= b <= 5 and st.method != 'qsscma':
         run.method.observe(b, props, labels)
         run.save_method(b, 'told')
@@ -253,6 +291,11 @@ def tell_batch(run, b, results):
         keys = {setup_key(x['physical']) for x in props}
         fp = search.final_pick(st.evals, keys)
         st.info['final_pick'] = fp and {k: fp[k] for k in ('key', 'p', 'physical', 'mean_s', 'labels')}
+        if st.method == 'rl' and fp:                   # production output: one actor forward pass at the end
+            run.load_method(search.CONFIRM_BATCH - 1, 'told')
+            prod = run.method.finish(st.evals, fp['key'])
+            st.info['production'] = prod and dict(prod, physical=physical_of_p(prod['p']))
+            run.save_method(b, 'told')
     if b * search.BATCH >= st.budget:
         unused = [j for v in st.batches.values() for j in v.get('unused', [])]
         search.check_budget(st.evals, st.repeat, st.budget, unused)
@@ -297,7 +340,10 @@ def cmd_run(args):
     m = s1.freeze_manifest(root / 'protocol.json', [], p, provenance_fn=a2_pilot.provenance, now=a2_pilot.now())
     sig = p['sigma_seed_s']
     runs = [Run(root, mth, r, budget_of(args, mth)) for r in args.repeats for mth in args.methods]
-    qss_fn, pool = (qss_runner(base, root / 'cache', args.procs_max) if 'qsscma' in args.methods else (None, None))
+    qss_fn, pool = (qss_runner(base, root / 'cache', args.procs_max) if {'qsscma', 'rl'} & set(args.methods)
+                    else (None, None))
+    if 'rl' in args.methods:
+        bind_rl(env, qss_fn)
     try:
         while True:
             active = [(run, run.st.next_batch()) for run in runs if run.st.next_batch() is not None]
@@ -317,6 +363,94 @@ def cmd_run(args):
         if pool is not None:
             pool.shutdown()
     cmd_status(args)
+
+
+def bind_rl(env, qss_fn):
+    """Load the prepare outputs and build this process's rl.Runtime."""
+    global RUNTIME, RL_PREP
+    prep = read_json(PREP / 'prep.json')
+    if prep is None:
+        raise SystemExit(f'{PREP / "prep.json"} missing: run `a3_search.py prepare` first')
+    pts = read_json(PREP / 'qss_points.json')
+    if qss3.batch_hash(pts['points']) != prep['qss_batch_hash']:
+        raise SystemExit('A3 QSS batch does not match prep.json')
+    RL_PREP = {'qss_rows': qss3.rows(pts['points'], prep['qss_ref_s']), 'config': rl_config()}
+    RUNTIME = runtime_of(env, qss_fn, prep['qss_ref_s'], prep['control_s'])
+
+
+def runtime_of(env, qss_fn, qss_ref_s, control_s):
+    from rlsetup.a2 import critic_link
+    spec = read_json(A1_SPEC_SOURCE)['actor']
+    return rl.Runtime(env.feasible, qss_fn, lambda P: critic_link.query(np.atleast_2d(np.asarray(P, float)))[0],
+                      rl.load_a1(spec), qss_ref_s, control_s)
+
+
+def cmd_prepare(args):
+    """A3 QSS batch, Z_RL, Z_QSS, S4a arm -> PREP (each written once, then verified)."""
+    from rlsetup.a2 import critic_link
+    from rlsetup.provenance import sha256_file
+    if read_json(S4A_RESULT) is None:
+        raise SystemExit(f'{S4A_RESULT} missing: run scripts/a3_s4a.py first')
+    PREP.mkdir(parents=True, exist_ok=True)
+    sources, base, _ = s1.load_sources()
+    env = Env(base, PREP / 'cache')
+    batch1, _ = shared_batch1(env)
+    native_p = p_of_physical(s1_native(sources))
+    qss_fn, pool = qss_runner(base, PREP / 'cache', args.procs_max)
+    try:
+        qref = qss_fn([native_p])[0]
+        pf = PREP / 'qss_points.json'
+        if not pf.exists():
+            pts, rej, counts = qss3.build(env.ctx.r5_setup, env.a2.snap_rel_tol,
+                                          [('native', native_p)] + [(b['name'], b['p']) for b in batch1], s1.C.A1_PROPOSALS)
+            laps = qss_fn([x['p'] for x in pts])
+            q1, _ = critic_link.query(np.array([x['p'] for x in pts]))
+            pts = [dict(x, qss_s=lap, q1=float(q)) for x, lap, q in zip(pts, laps, q1)]
+            write_json(pf, {'points': pts, 'hash': qss3.batch_hash(pts), 'counts': counts, 'n_rejected': len(rej),
+                            'rules': qss3.__doc__, 'seed': qss3.SEED, 'created_utc': a2_pilot.now()})
+        pts = read_json(pf)
+        rows = qss3.rows(pts['points'], qref)
+        print(f"A3 QSS batch: {len(pts['points'])} points, {len(rows)} QSS rows, hash {pts['hash'][:16]}", pts['counts'])
+        g = read_json(S1_ANALYSIS)['d3_by_step'][str(K_STAR)]
+        anchor = p_of_physical(s1.setups_by_name(sources)[A1_ANCHOR])
+        rt = runtime_of(env, qss_fn, qref, g['mean_s'])
+        zf = PREP / 'z_rl.json'
+        if not zf.exists():
+            z = rl.zero_guess(rows, anchor, rt, rl_config_default())
+            write_json(zf, dict(z, physical=physical_of_p(z['p']), anchor=A1_ANCHOR, anchor_p=anchor))
+        zq = PREP / 'z_qss.json'
+        if not zq.exists():
+            m = baselines.QSSCMA(anchor, search.optimiser_seed(0))
+            m.run(qss_fn)
+            best = m.top_distinct(n=1)[0]
+            write_json(zq, {'p': best['p'], 'physical': physical_of_p(best['p']), 'qss_s': best['qss_s'],
+                            'gen': best['gen'], 'n_qss': len(m.archive), 'anchor': A1_ANCHOR, 'anchor_p': anchor,
+                            'seed': search.optimiser_seed(0), 'sigma': float(m.es.sigma)})
+    finally:
+        pool.shutdown()
+    s4 = read_json(S4A_RESULT)
+    prep = {'qss_batch_hash': pts['hash'], 'qss_points_sha256': sha256_file(PREP / 'qss_points.json'),
+            'n_qss_rows': len(rows), 'qss_ref_s': qref, 'control_s': g['mean_s'],
+            'z_rl': read_json(PREP / 'z_rl.json')['p'], 'z_rl_sha256': sha256_file(PREP / 'z_rl.json'),
+            'z_qss': read_json(PREP / 'z_qss.json')['p'], 'z_qss_sha256': sha256_file(PREP / 'z_qss.json'),
+            'a1_anchor': A1_ANCHOR, 'a1_spec': read_json(A1_SPEC_SOURCE)['actor'],
+            's4a': {'arm': s4['decision']['arm'], 'sha256': sha256_file(S4A_RESULT), 'path': str(S4A_RESULT)}}
+    old = read_json(PREP / 'prep.json')
+    if old is not None and old != prep:
+        raise SystemExit(f'{PREP / "prep.json"} exists with other content; not overwritten')
+    write_json(PREP / 'prep.json', prep)
+    print('Z_RL claim', read_json(PREP / 'z_rl.json')['claim_y_mean'], '% ; Z_QSS QSS',
+          read_json(PREP / 'z_qss.json')['qss_s'], 's ; arm', prep['s4a']['arm'], '->', PREP / 'prep.json')
+
+
+def rl_config_default():
+    from dataclasses import replace
+    return replace(rl.RLConfig(), arm=read_json(S4A_RESULT)['decision']['arm'])
+
+
+def s1_native(sources):
+    import a3_s1
+    return a3_s1.native_physical(s1.pinned_driver(json.loads(s1.PROTOCOL_JSON.read_text())))
 
 
 def cmd_plan(args):
@@ -367,16 +501,17 @@ def cmd_curves(args):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('cmd', choices=('plan', 'run', 'status', 'curves'))
+    ap.add_argument('cmd', choices=('plan', 'run', 'status', 'curves', 'prepare'))
     ap.add_argument('--root')
     ap.add_argument('--smoke', action='store_true')
-    ap.add_argument('--methods', nargs='*', default=list(baselines.METHODS), choices=baselines.METHODS)
+    ap.add_argument('--methods', nargs='*', default=list(ALL_METHODS), choices=ALL_METHODS)
     ap.add_argument('--repeats', nargs='*', type=int, default=list(range(search.N_REPEATS)))
     ap.add_argument('--procs', type=int, default=8)
     ap.add_argument('--procs-max', type=int, default=8)
     ap.add_argument('--final-extra')
     args = ap.parse_args()
-    {'plan': cmd_plan, 'run': cmd_run, 'status': cmd_status, 'curves': cmd_curves}[args.cmd](args)
+    {'plan': cmd_plan, 'run': cmd_run, 'status': cmd_status, 'curves': cmd_curves,
+     'prepare': cmd_prepare}[args.cmd](args)
 
 
 if __name__ == '__main__':

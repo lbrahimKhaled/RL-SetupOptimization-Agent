@@ -20,7 +20,8 @@ Command-line tools. Run from the repo root.
 | `a2_pilot.py`, `a2_round2.py`, `a2_analyse.py`, `a2_local_actor.py` | A2 OCD pilot: job lists, the job scheduler (`a2_pilot.py run`), round-2 loop, analysis, local actor; specs `docs/specs/A2_*.md` |
 | `a3_s1.py` | A3 S1 R6b measurement protocol: diagnostics D-1 / D-2 / D-3 (frozen hashed manifests, run through `a2_pilot.py run`) and the K* rule (`analyse`); spec `docs/specs/A3_single_track_final.md` §3 |
 | `a3_s2.py` | A3 S2 sanity check: bound table, applied OCD diff, QSS attribution by knob group, the 9-job pert4 ablation at K* = 10k (+ 1 K*-length check job); spec §4; results `docs/results/A3_S2_sanity.md` |
-| `a3_search.py` | A3 S3/S4 search runner: shared batch 1, CMA-ES / TuRBO-1 / local random search / QSS-CMA batch by batch on one A2 scheduler (resumable per batch), S5-curve re-test list; spec §5 |
+| `a3_search.py` | A3 S3/S4 search runner: shared batch 1, RL agent / CMA-ES / TuRBO-1 / local random search / QSS-CMA batch by batch on one A2 scheduler (resumable per batch), `prepare` (A3 QSS batch, Z_RL, Z_QSS), S5-curve re-test list; spec §5–§7 |
+| `a3_s4a.py` | A3 S4a offline replay test of the selection aggregator (R5 forward folds, R6b leave-one-setup-out); spec §6; results `docs/results/A3_S4a_replay.md` |
 | `bench_env.py` | D1 env throughput and demo-driver lap benchmark |
 | `comparison/` | Data for the TUM vs OCD vs RL comparison: `export_tum_lap.py` (TUM's own lap, run in TUM's venv), `tum_pure_pursuit.py` (TUM's lap in OCD by pure pursuit), `export_rl_laps.py` (the RL driver's laps). Output and docs in [comparison/](../comparison/README.md) |
 | `bench/` | Throwaway throughput measurements (vec env, SAC speed); not part of the pipeline. Windows driver: `platforms/windows/bench.ps1` |

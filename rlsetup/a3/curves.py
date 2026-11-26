@@ -22,6 +22,8 @@ G_QSSCMA = (8, 16)
 CURVE_SEEDS = (900, 901, 902, 903)
 FINAL_SEEDS = search.S5_SEEDS
 BAR_S = 0.40                         # provisional (spec §0 Q2); frozen in the S4 manifest
+DELTA_S = 0.15                       # non-inferiority margin vs CMA-ES, provisional (spec §0 Q3)
+CLAIM_MIN_REPEATS = 3                # 'fewer driven setups' claim: N_bar lower in >= 3 of 5 repeats (§0b (2))
 CURVE_GROUP, CURVE_TAG = 'a3s5c', 'a3-s5-curve'
 
 

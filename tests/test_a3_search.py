@@ -81,7 +81,7 @@ class StubEnv:
 def fake_result(job_id, physical, seed):
     p = a3_search.p_of_physical(physical)
     lab = label_for(p, seed)
-    return {'job': job_id, 'status': 'scored', 'snapshots': [{'step': a3_search.K_STAR, 'label': {
+    return {'job': job_id, 'status': 'scored', 'qss_lap_s': true_lap(p) - 3.0, 'snapshots': [{'step': a3_search.K_STAR, 'label': {
         'reliable': lab is not None, 'mean7_s': lab if lab is not None else float('nan'),
         'n_clean': 7 if lab is not None else 3, 'attempts': 9 if lab is not None else 30}}]}
 
