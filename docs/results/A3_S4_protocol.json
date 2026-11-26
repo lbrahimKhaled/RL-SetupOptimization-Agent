@@ -1,0 +1,429 @@
+{
+ "list_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+ "manifest_sha256": "4d710cc5f5cb0670b80f6507c65a611af0f1d7ce0c86d8dcc8c5392a045ef072",
+ "n_jobs": 0,
+ "protocol": {
+  "stage": "A3 S3",
+  "spec": "docs/specs/A3_single_track_final.md \u00a75",
+  "driver": {
+   "name": "r6b_best_aided",
+   "config_path": "/Users/ibrahimkhaled/Documents/RL-SetupOptimization-Agent/runs/mac/D2/bcn_f1_r6b/seed0/config.json",
+   "checkpoint_path": "/Users/ibrahimkhaled/Documents/RL-SetupOptimization-Agent/runs/mac/D2/bcn_f1_r6b/seed0/checkpoints/best_aided.zip",
+   "config_sha256": "8de900bfe1845b57f21d33aa7643b40d6ad5d28ce156018e90aa3da2baacd831",
+   "checkpoint_sha256": "a57d0136aa1a7a7fcafeee7f7e9375fcc7797a8ce088088b0b9ad5152bb69654"
+  },
+  "label_rule": "r2-v1: first 7 clean stochastic laps of seeds 0..29 (0b.7); control = mean over fine-tuned R5 seeds",
+  "base_config_sha256": "1f98797b8fd1e1f2ca56b44916bf1148e406dd1e68aaade4ffac414b9a187b1a",
+  "k_star": 10000,
+  "sigma_seed_s": 0.17657269708275536,
+  "methods": [
+   "rl",
+   "cmaes",
+   "turbo",
+   "local",
+   "qsscma"
+  ],
+  "repeats": [
+   0,
+   1,
+   2,
+   3,
+   4
+  ],
+  "budget": 48,
+  "budget_qsscma": 16,
+  "batch": 8,
+  "seed_rule": "1000 + 100 r + j; optimiser seed r + 1",
+  "reserved_s5_seeds": [
+   900,
+   901,
+   902,
+   903,
+   904,
+   905,
+   906,
+   907,
+   908,
+   909
+  ],
+  "dup_tol": 0.02,
+  "step_sigma": 0.09,
+  "cma_version": "4.6.0",
+  "turbo": {
+   "L0": 0.32,
+   "L_max": 2.0,
+   "L_min": 0.04,
+   "succ_tol": 3,
+   "fail_tol": 2,
+   "n_cand": 4096,
+   "gp_restarts": 5
+  },
+  "qsscma": {
+   "popsize": 16,
+   "generations": 150,
+   "top": 4,
+   "dedupe": 0.1
+  },
+  "batch1": [
+   {
+    "name": "lookup01",
+    "physical": [
+     5.0000000025,
+     2.5,
+     506984.65125,
+     0.396353222,
+     0.025000000100000003,
+     0.020000000000000004,
+     0.73,
+     0.49753333375,
+     0.53,
+     -3.5,
+     -1.999999995,
+     0.0,
+     -0.09999999999999998,
+     1.0,
+     0.2
+    ]
+   },
+   {
+    "name": "lookup02",
+    "physical": [
+     5.0000000025,
+     2.7499999975000002,
+     531777.9750000001,
+     0.377873864,
+     0.0239999999,
+     0.021000000000000005,
+     0.64,
+     0.49469697,
+     0.52,
+     -3.5,
+     -1.999999995,
+     0.0,
+     -0.09999999999999998,
+     1.0,
+     0.2
+    ]
+   },
+   {
+    "name": "lookup03",
+    "physical": [
+     5.0000000025,
+     2.5,
+     519484.65225,
+     0.38681604799999997,
+     0.025000000100000003,
+     0.020000000000000004,
+     0.62,
+     0.499375,
+     0.52,
+     -3.5,
+     -1.999999995,
+     0.0,
+     -0.09999999999999998,
+     1.0,
+     0.2
+    ]
+   },
+   {
+    "name": "lookup04",
+    "physical": [
+     5.0000000025,
+     2.5,
+     519484.65225,
+     0.38681604799999997,
+     0.025000000100000003,
+     0.020000000000000004,
+     0.67,
+     0.48818840625,
+     0.53,
+     -3.5,
+     -1.999999995,
+     0.0,
+     -0.09999999999999998,
+     1.0,
+     0.25
+    ]
+   },
+   {
+    "name": "lookup05",
+    "physical": [
+     5.0000000025,
+     2.5,
+     519484.65225,
+     0.38681604799999997,
+     0.025000000100000003,
+     0.020000000000000004,
+     0.64,
+     0.4828787875,
+     0.53,
+     -3.5,
+     -1.999999995,
+     0.0,
+     -0.09999999999999998,
+     1.0,
+     0.25
+    ]
+   },
+   {
+    "name": "lookup06",
+    "physical": [
+     5.0000000025,
+     4.6875000125,
+     466748.45475,
+     0.4305209705,
+     0.026999999900000002,
+     0.022,
+     0.8,
+     0.5067073175,
+     0.54,
+     -3.5,
+     -1.999999995,
+     0.0,
+     -0.09999999999999998,
+     1.0,
+     0.3
+    ]
+   },
+   {
+    "name": "lookup07",
+    "physical": [
+     4.8124999975,
+     2.5624999925,
+     570895.8585000001,
+     0.436844366,
+     0.025000000100000003,
+     0.023,
+     0.73,
+     0.4906,
+     0.53,
+     -3.5,
+     -1.999999995,
+     0.0,
+     -0.09999999999999998,
+     1.0,
+     0.2
+    ]
+   },
+   {
+    "name": "lookup08",
+    "physical": [
+     4.8124999975,
+     2.5624999925,
+     570895.8585000001,
+     0.436844366,
+     0.025000000100000003,
+     0.023,
+     0.73,
+     0.4906,
+     0.54,
+     -3.5,
+     -1.999999995,
+     0.0,
+     -0.09999999999999998,
+     1.0,
+     0.2
+    ]
+   }
+  ],
+  "s4": {
+   "bar_s": 0.4,
+   "delta_s": 0.15,
+   "claim_min_repeats": 3,
+   "reach_rule": "A3 S5-curve hooks (docs/specs/A3_single_track_final.md \u00a77.2-\u00a77.4), built from the S3/S4 run states.\n\n  hand-over curve   H(m, r, n) for n in CURVE_BUDGETS by the rule of search.hand_over (in-search information only);\n                    n = 48 is the final pick (an S5-final setup with seeds 900-909). QSS-CMA: n = 8 (H(8)) and 16 (pick).\n  re-test list      every H(n), n < 48, on the fresh seeds 900-903; a setup within 0.02 (p) of an S5-final setup or\n                    of a setup already listed is the same setup (one job set).\n  reach rule B      on the fresh seeds of H: (1) reliable: all 4 labelled (4-seed setups) or <= 1 of 10 unlabelled\n                    (S5-final setups); (2) mean paired g = label(lookup02) - label(H) >= the bar; (3) the lower end of\n                    the two-sided 95 % paired-t interval of g > 0 (df = labelled pairs - 1). g > 0 = H faster.\n  N_bar             the smallest n in G_m with B true for every n' >= n in G_m (\"reached and stays reached\");\n                    None = not reached.\nBar: BAR_S = 0.40 s is Ibrahim's provisional value (spec \u00a70 Q2); the value in the hashed S4 manifest is the one used.\n",
+   "curve_seeds": [
+    900,
+    901,
+    902,
+    903
+   ],
+   "final_seeds": [
+    900,
+    901,
+    902,
+    903,
+    904,
+    905,
+    906,
+    907,
+    908,
+    909
+   ],
+   "g_driven": [
+    8,
+    16,
+    24,
+    32,
+    40,
+    48
+   ],
+   "g_qsscma": [
+    8,
+    16
+   ],
+   "rl_config": {
+    "r0": 0.35,
+    "r_bounds": [
+     0.1,
+     0.7
+    ],
+    "r_up": 1.5,
+    "r_down": 0.5,
+    "top_frac": 0.25,
+    "top_min": 3,
+    "alpha": 1.0,
+    "actor_lr": 0.025,
+    "actor_steps": 250,
+    "actor_dedupe": 0.1,
+    "n_actor_max": 4,
+    "n_perturb": 256,
+    "n_sweep_top": 3,
+    "arm": "lcb_1"
+   },
+   "ensemble": {
+    "w_drv": 1.0,
+    "steps": 4000,
+    "hidden": 64,
+    "lr": 0.003,
+    "wd_body": 0.0001,
+    "wd_g": 0.01,
+    "n_members": 5
+   },
+   "prep": {
+    "qss_batch_hash": "187dffbca1f9d32f5c6781b523899b3dbce791eee503077cd32d22b25bafd56b",
+    "qss_points_sha256": "117076194113995ee5ab889a2bd8b65343db5edb7636f3ef2ebb67387c796f95",
+    "n_qss_rows": 675,
+    "qss_ref_s": 84.73838484020757,
+    "control_s": 87.04445121898432,
+    "z_rl": [
+     -0.6798318550883288,
+     -1.0,
+     -0.7835741032156327,
+     -0.2023639758052686,
+     -1.0,
+     -0.6957612671549934,
+     0.7663098760247399,
+     0.24229471622129542,
+     -0.5705752108077737,
+     -0.7813159301080617,
+     0.0037587692756078815,
+     0.20054815048152336,
+     -0.6300209081350817,
+     -0.3086939049474165,
+     -0.6005281910596505
+    ],
+    "z_rl_sha256": "8577ca4df85bc02cbc13067fd032c5d3df6760d15b10918194942171d4115a7b",
+    "z_qss": [
+     -0.9841839887914694,
+     -0.8666793246933688,
+     -0.9995653062037209,
+     -0.9999155840140238,
+     -0.9999359111588315,
+     -0.9999995502331753,
+     0.9999590951909141,
+     0.5703514744322367,
+     -0.16905209240923919,
+     -0.9999987487267971,
+     -0.9999048687027883,
+     0.3548881459550878,
+     0.9999590329636538,
+     0.4687889796965541,
+     -0.40416516469242564
+    ],
+    "z_qss_sha256": "be470dcaec34866d4f15afb6b84e2adf0e1f1f0239096263358138705f74062e",
+    "a1_anchor": "a1_median_seed0",
+    "a1_spec": {
+     "path": "/Users/ibrahimkhaled/Documents/RL-SetupOptimization-Agent/runs/actor_a1/deliver_20261123_120856Z/seed0.pt",
+     "sha256": "67abe38ef289d2bfa6dc6e845bb88f0d3a413b336bb549cdb326c01e76fa0abb",
+     "critic_path": "/Users/ibrahimkhaled/Documents/RL-SetupOptimization-Agent/runs/critic_c3/bundles_20261122_final/T0_E_critic1.pt",
+     "critic_sha256": "ea2827e4af1d3c4a179c58ff5ea32fe19328f58294866528baf9c844b4548ffc"
+    },
+    "s4a": {
+     "arm": "lcb_1",
+     "sha256": "9aa45a701be47b55bbdc1920f80ef4c42cc73bf36a73672fa3056b6245c79265",
+     "path": "/Users/ibrahimkhaled/Documents/RL-SetupOptimization-Agent/runs/a2_pilot/a3_s4a/s4a_result.json"
+    }
+   },
+   "prep_sha256": "58df73142da35f3fb84cbcbffda5fe5131bdbf2c444f6b7b6004ccb9aae68854"
+  }
+ },
+ "jobs": [],
+ "created_utc": "2026-11-26 10:27:33Z",
+ "provenance": {
+  "repo": {
+   "path": "/Users/ibrahimkhaled/Documents/RL-SetupOptimization-Agent-a2",
+   "commit": "21cc2046e78ab227b1245dceb3e7554aa66aa460",
+   "dirty": false,
+   "untracked": true,
+   "diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "a2_sources_sha256": {
+   "rlsetup/a2/__init__.py": "7558b2de3f68b271379cac6222a8bef85a06f6a9bbbc42352280c0a62ca1beb5",
+   "rlsetup/a2/actor2.py": "bfaafece201b650395dac25bda65fb6815ba1c51cdb114fb36a4876d4c55346f",
+   "rlsetup/a2/analysis.py": "f0239118a844f36426e30bd1252f8582826b3ae419e10723d91639a93c1409ae",
+   "rlsetup/a2/config.py": "cafc118ca51f5654dd08c4bb76a0f50169f954011352c362b2c972ec03c1fb39",
+   "rlsetup/a2/critic2.py": "1c5571c546aee51a10080cad5a63797db04da92fb9673cb819e287815a3f7a4e",
+   "rlsetup/a2/critic_link.py": "7771a5589efab95f032360f49922621f13b951dfaaa7cc1022b44130af3fff32",
+   "rlsetup/a2/dataset.py": "6f657a89d59db088591585ab2dfe440734a97c3429bcc47bb5d57ff0de7a9f98",
+   "rlsetup/a2/job.py": "5def8596b86682a9c322e273652c1cd1c85d7ec8f794289458136399749c1dd2",
+   "rlsetup/a2/joblist.py": "37b1f4ce3746a29b40399a52d068d553d44d86a3d7e16252d63a4fbcd4d99bf0",
+   "rlsetup/a2/labels.py": "c453c4d43ac6df606c98a25845d158837b7004e5b1750945c349e448da74a03e",
+   "rlsetup/a2/qss_batch.py": "a5c807098d8cbd526fa1d022edfc049088af7e13384ae0bd9db1394dd12b27e4",
+   "rlsetup/a2/rescore.py": "096a08e7a44f2abcaf233c0b35a1ade4caffe763e903a8c53730cd5a747edf32",
+   "rlsetup/a2/setup_map.py": "419bb38555fcde0d8ffea514d913889120eb9baab6f9819c53cc1f6447a1e330",
+   "rlsetup/a2/tables.py": "f196e6b0724eb007a52ead1c28a8570117190c931de8c925bfcd632497751d0d",
+   "rlsetup/a3/__init__.py": "a560ba4283111e90254c9ceb08497d29840a8f61ed7c84db3be4aab1d7b518b2",
+   "rlsetup/a3/baselines.py": "7555b9f8c7b681dbe442fa42c5fe76d30b0934ede0ec8f2ec5c1069ae861a8c9",
+   "rlsetup/a3/curves.py": "98369c4754199cea5d3b20dc7525525c960d524627a0884dff5e3aad452b6fe1",
+   "rlsetup/a3/ensemble.py": "9766409def869fb7dded616832cb31b4a0beccb4d7013ed5307461ebeb5afbbd",
+   "rlsetup/a3/gp.py": "d2f35b70c13b7dc122cabc2642265ef41959421baafb7d6d1b343599313d0b41",
+   "rlsetup/a3/kstar.py": "b538c234670e0a140f4e7a26f3fc7808c4530d4dbdfadaf933091b6a58e198b4",
+   "rlsetup/a3/qss3.py": "f0abc9bbeac3d4a31b60f6e0e6cbd33e0234675e651fc44695e24d69440df23a",
+   "rlsetup/a3/rl.py": "542da7c3e6f32cf27edf31d6983ffc426354a68b926c7c2b3791f8327dbb07ef",
+   "rlsetup/a3/s1.py": "c7b891c34cd834f8a645ec2aee81911181059f45f84457645635519dfb375332",
+   "rlsetup/a3/s2.py": "07eeab6d780cdf52da5b2389ed7df6df3e5c7efbee8ffa6e307678ce5a03c1d4",
+   "rlsetup/a3/s4a.py": "112fa301d378bcf122736f4cf8ffbf778345508b326214a51cea77735b090d83",
+   "rlsetup/a3/search.py": "4aa059719bc150177e3b58b7db66fdcfb26eba7917fc2d588ef0aae2b9abc8fd",
+   "scripts/a2_pilot.py": "b30a6daaa68670fcf90a95dffb7215a26397c48ea1873ac7b5d4d034b90c0cbd",
+   "scripts/a2_round2.py": "97cf3d5aa5101c010b4340c8630a6e82189f5f1623be4d61f5250696e99e6d77",
+   "scripts/a3_s1.py": "375995772f4bc4bcd8a86f3e430fe9f6d2550d710a9f32bcec8d87c750fab8ed"
+  },
+  "a2_code_digest": "877a2bcc1ce1c7af",
+  "code_state": {
+   "rlsetup": {
+    "path": "/Users/ibrahimkhaled/Documents/RL-SetupOptimization-Agent-a2",
+    "commit": "21cc2046e78ab227b1245dceb3e7554aa66aa460",
+    "dirty": false,
+    "untracked": true,
+    "diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   },
+   "ocd_lap_code_version": "057ccf2a8954"
+  },
+  "ocd_first_lap": {
+   "path": "/Users/ibrahimkhaled/Desktop/RESEARCH/ocd_first_lap-f1",
+   "commit": "ee8668398d81711a4d529ff169b252989cdd9b7f",
+   "dirty": false,
+   "untracked": false,
+   "diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "critic": {
+   "critic_sources_digest": "305607e2dc204ea3",
+   "critic_bundle": "T0_E_critic1.pt",
+   "critic_bundle_sha256": "ea2827e4af1d3c4a179c58ff5ea32fe19328f58294866528baf9c844b4548ffc",
+   "c3_data_dir": "20261122_141106Z",
+   "bundle_kind": "critic1",
+   "bundle_role": "td3_q",
+   "bundle_cand": "T0|E"
+  },
+  "r5_last_zip_sha256": "d4f993e24be39a6aad3d7757d0f4244ff5ae0b8edb17aa060c3715a0604c7278",
+  "packages": {
+   "torch": "2.14.1",
+   "stable-baselines3": "2.9.0",
+   "sb3-contrib": "2.9.0",
+   "gymnasium": "1.4.0",
+   "numpy": "2.5.0"
+  },
+  "python": "3.12.13 (main, Mar  3 2026, 12:39:30) [Clang 21.0.0 (clang-2100.0.123.102)]",
+  "created_utc": "2026-11-26 10:27:34Z"
+ }
+}
