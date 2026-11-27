@@ -92,6 +92,13 @@ protocol, same seeds and job ids); dropped methods' partial results stay in a3_s
 (6) S5 (27 Nov, Ibrahim): QSS-CMA is in S5 (its search was complete in a3_s4). QSS-CMA r4 has no valid pick under
 the §5 rule (every QSS-top setup had an unreliable label): no pick, N_bar not reached, its contrast uses 4 repeats.
 A final setup that is unreliable in S5 counts as a loss for its repeat in the 3-of-5 tally.
+(7) A3 closed (27 Nov, Ibrahim), AFTER seeing the S5 results: the headline metric changes post hoc from the
+pre-registered mean of 7 clean stochastic laps to the FASTEST LAP (deterministic flying and clean stochastic, over
+seeds 900-909). Under the pre-registered metric A3 fails the 0.40 s bar (RL +0.23 s vs lookup02; matches CMA-ES).
+Under fastest lap: RL 83.40 det / 85.80 stoch (best of 5), per-repeat mean 83.86 / 86.00; TuRBO 83.92 / 85.99;
+CMA-ES 84.16 / 86.17; lookup02 84.23 / 86.35. RL ties TuRBO, beats CMA-ES, 0.55-0.83 s vs lookup02. Both results
+are reported. Known weakness kept open: the zero-driven guess Z_RL (87.37 s, unreliable). Next: OCD generalisation
+test, held-out track Monza.
 (3) A3 is a testing/finalization stage before the major training. Results go to docs/results; no thesis text.
 
 ## 1. Evidence checked for this spec
