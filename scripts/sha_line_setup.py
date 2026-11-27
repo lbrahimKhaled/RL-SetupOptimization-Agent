@@ -75,8 +75,9 @@ def min_curv_line(w_veh, track, iterate=False):
     the same QP repeated on the updated line until the linearised curvature is right
     (tph.iqp_handler, as TUM's global_racetrajectory_optimization 'mincurv_iqp': iters_min 3,
     curvature error <= 0.01 rad/m, re-interpolation every 3 m); the single QP linearises the
-    curvature around the centre line and stays far from the minimum on Shanghai."""
-    center = np.loadtxt(OCD_ROOT / 'vendor/racetrack-database/tracks' / f'{TRACK}.csv', delimiter=',')
+    curvature around the centre line and stays far from the minimum on Shanghai. The centre line is
+    `track`'s own racetrack-database file (track.name), so any OCD track works (scripts/track_transfer_probe.py)."""
+    center = np.loadtxt(OCD_ROOT / 'vendor/racetrack-database/tracks' / f'{track.name}.csv', delimiter=',')
     cx, cy, A, normals = tph.calc_splines.calc_splines(track.center[:, 1:])
     ref = center
     if iterate:
