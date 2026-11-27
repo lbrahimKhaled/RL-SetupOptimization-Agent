@@ -91,6 +91,15 @@ warm.offline_critic_lr_scale and logs 'throttle_gate' per block (warmup.jsonl); 
 throttle_gate) stops the run before learn() (state 'throttle_gate_failed', exit 2). With 0 offline grad steps
 (bcn_f1_r6 since 21 Nov) only the pre-training gate value on the loaded critic is checked and no lr override applies. TrainConfig.lifetime_schedules:
 the lr decay, retry and crash-emphasis callbacks read num_timesteps + status lifetime_steps_offset.
+M1 (docs/specs/MONZA_driver_m1.md; presets monza_f1_m1, monza_f1_m1_smoke): warm.transfer = a cross-track warm start
+(_transfer_init: agent.warm_start with the env diff whitelist warm.transfer_env_diffs and the sha256 warm.init_sha256,
+no init buffer, demo prefill on this run's env, no BC; lifetime_steps_offset not set, the source lifetime only in
+provenance.json). TrainConfig.best: the M1 best rule on every evaluated track (best_<name>.zip, rolling det traces
+laps/<name>_{last,best}_det.npz; no best.zip / best_aided.zip / step_<n>_det.npz). TrainConfig.second_eval: a second
+evaluation set (second_eval_set; TrackEvalCallback -> evals_<name>.jsonl, best_<name>.zip; never last.zip or the
+buffer). TrainConfig.escalate: stop rules E1 / E2 (EscalateStop; stop_reason escalate_E1 / escalate_E2; a resume is
+refused unless it passes an escalate.* override). checkpoint_interval None: no step_<n>.zip. StartChecks records lr
+scale, retries and crash factor at the start of every learn() in status.json 'start_checks' and stops on a mismatch.
 """
 from dataclasses import replace
 from pathlib import Path
@@ -104,7 +113,8 @@ import numpy as np
 EXIT_OK, EXIT_GATE, EXIT_COLLAPSED, EXIT_DIRTY, EXIT_CODE_CHANGED, EXIT_INIT_MISMATCH = 0, 2, 3, 4, 5, 6
 RESUME_OVERRIDABLE = {'total_timesteps', 'max_wall_h', 'save_replay_buffer', 'checkpoint_interval',
                       'replay_buffer_save_every', 'lr_decay.enabled', 'lr_decay.start_step', 'lr_decay.end_step',
-                      'lr_decay.floor', 'env.retry.learn_before_m'}
+                      'lr_decay.floor', 'env.retry.learn_before_m',
+                      'escalate.enabled', 'escalate.e1_step', 'escalate.e2_step'}   # M1: escalate.* also acknowledges a stop
 
 
 class _Tee:
@@ -161,6 +171,37 @@ def corner_table(cfg, track, qss):
         return None
     from . import corners
     return corners.for_env(track, cfg.env, qss)
+
+
+def second_eval_set(cfg):
+    """M1 §3: the second evaluation set of cfg.second_eval, built in the main process with its own track, QSS profile
+    (data/ cache, recomputed in memory on a key mismatch), corner table and xi_ref: {'track', 'qss', 'table', 'envs'
+    ({'eval_det', 'eval_sto'} as eval_envs)}; None while off."""
+    s = cfg.second_eval
+    if not s.enabled:
+        return None
+    from ocd_lap.track import Track
+    from . import qss_profile
+    from .env import DrivingEnv
+    track = Track(s.env.track)
+    qss = qss_profile.for_env(track, s.env)
+    table = corner_table(replace(cfg, env=s.env), track, qss)
+    mk = lambda c: DrivingEnv(c, track=track, qss=qss, corners=table)
+    envs = {'eval_det': mk(replace(s.env, evaluation=True, record_telemetry=True)),
+            'eval_sto': mk(replace(s.env, evaluation=True, eval_laps=1))}
+    return {'track': track, 'qss': qss, 'table': table, 'envs': envs}
+
+
+def m1_eval(model, envs, ecfg, laps_path):
+    """evaluate_model + the M1 fields (evaluate.transfer_fields: flying laps, fastest, sto stats, fail sites, gap to
+    the QSS lap on the line of the eval env's corner table) + the training critic loss and lr scale of the model."""
+    from .evaluate import evaluate_model, transfer_fields
+    rec = evaluate_model(model, envs, ecfg, laps_path=laps_path)
+    table = getattr(envs['eval_det'].unwrapped, 'corners', None)
+    rec.update(transfer_fields(rec, table, table.lap_time_s if table is not None else float('nan')))
+    loss = model.logger.name_to_value.get('train/critic_loss') if model.logger is not None else None
+    rec.update(critic_loss=None if loss is None else float(loss), lr_scale=getattr(model, 'lr_scale', None))
+    return rec
 
 
 def _repo_path(p):
@@ -257,6 +298,8 @@ class Run:
             self.status(aided_target_step=data['step'], report_from=data['report_from'])
         elif kind == 'report_complete':
             self.status(stop_reason='report_complete')
+        elif kind == 'escalate':
+            self.status(stop_reason=f"escalate_{data['rule']}")
         elif kind == 'critic_not_converged':
             _warn(self, data['step'], f"critic check {data['critic_check']} above tol {data['tol']} at the first "
                                       f"evaluation after the critic-only phase (critic_not_converged)")
@@ -281,15 +324,18 @@ def offline_lr_scale(cfg, offset):
 def _callbacks(run, model, envs, starts, baseline, *, unfreeze_at, guard_start=None, rollbacks=0,
                best_lap2=float('inf'), last_det_clean=None, wall0=(0., 0.), t0=None, buffer_saved_step=None,
                critic_check_at=None, critic_check_done=False, plateau_history=(), best_aided_lap2=float('inf'),
-               bonus_state=(None, None), focus_seed=None, focus_state=None, eval_history=(), pre=()):
+               bonus_state=(None, None), focus_seed=None, focus_state=None, eval_history=(), pre=(), second=None,
+               second_history=()):
     """`buffer_saved_step`: step of a replay-buffer save made before learn() (the prefill save at
     step 0), so the step-0 evaluation does not save the same buffer again. `critic_check_at`:
     step of the R1 critic check (None: none); `plateau_history`: PlateauStop entries of earlier
     processes. R2: `bonus_state` = (trigger_step, report_from) of a resumed run, `eval_history` its
     evaluation records (Amendment-2 result stretch), `focus_seed` / `focus_state` initialise the
     FocusedStartCallback, `best_aided_lap2` the best_aided.zip threshold. `pre`: extra callbacks
-    placed right after the schedule (R4 fallback: DeferredOfflineCritic). Returns (callbacks, guard,
-    wall, plateau)."""
+    placed right after the schedule (R4 fallback: DeferredOfflineCritic). M1 (cfg.best.enabled): BestTracker on the main
+    evaluation (best_<cfg.best.name>.zip, rebuilt from `eval_history`), rolling det traces laps/<name>_last_det.npz,
+    `second` (second_eval_set) -> TrackEvalCallback with its own BestTracker (rebuilt from `second_history`),
+    EscalateStop (cfg.escalate) and StartChecks. Returns (callbacks, guard, wall, plateau).""" 
     from .callbacks import (PhaseCallback, CollapseGuard, TrainStatsCallback, DrivingEvalCallback,
                             CheckpointCallback, WallClockLimit, ReplayBufferSaver, PlateauStop,
                             BonusScheduleCallback, FocusedStartCallback)
@@ -330,27 +376,65 @@ def _callbacks(run, model, envs, starts, baseline, *, unfreeze_at, guard_start=N
     guard = CollapseGuard(lambda m: probe(m, envs['probe'], starts).mean_progress_m, baseline, cfg.guard,
                           start_step=guard_start, rollbacks=rollbacks, on_event=run.event,
                           log_path=d / 'probes.jsonl', last_path=d / 'checkpoints' / 'last.zip')
+    m1 = cfg.best.enabled
+    best = second_cb = escalate = checks = None
+    if m1:
+        from .callbacks import BestTracker, TrackEvalCallback, EscalateStop, StartChecks
+        name = cfg.best.name
+        last_trace = d / 'laps' / f'{name}_last_det.npz'
+        on_best = lambda nm, summ: run.status(**{f'best_{nm}': summ})
+        best = BestTracker(cfg.best, name, d / 'checkpoints', last_trace, history=eval_history, on_new=on_best)
+        eval_fn = lambda m, n: m1_eval(m, envs, cfg.eval, last_trace)
+    else:
+        eval_fn = lambda m, n: evaluate_model(m, envs, cfg.eval, laps_path=d / 'laps' / f'step_{n}_det.npz')
     evalcb = DrivingEvalCallback(
-        lambda m, n: evaluate_model(m, envs, cfg.eval, laps_path=d / 'laps' / f'step_{n}_det.npz'),
+        eval_fn,
         cfg.eval.interval, d / 'evals.jsonl', d / 'checkpoints', stats=stats, best_lap2=best_lap2,
         last_det_clean=last_det_clean, on_event=run.event, train_wall0=wall0[0], eval_wall0=wall0[1],
         buffer_saver=saver, critic_check_at=critic_check_at, critic_check_tol=cfg.warm.critic_check_tol,
-        critic_check_done=critic_check_done, extras=extras, schedule=schedule, best_aided_lap2=best_aided_lap2)
+        critic_check_done=critic_check_done, extras=extras, schedule=schedule, best_aided_lap2=best_aided_lap2,
+        best=best)
+    if m1:
+        if second is not None:
+            s = cfg.second_eval
+            trace2 = d / 'laps' / f'{s.name}_last_det.npz'
+            best2 = BestTracker(cfg.best, s.name, d / 'checkpoints', trace2, history=second_history, on_new=on_best)
+            ecfg2 = replace(cfg.eval, stochastic_laps=s.stochastic_laps)
+            second_cb = TrackEvalCallback(lambda m, n: m1_eval(m, second['envs'], ecfg2, trace2), s.interval,
+                                          d / f'evals_{s.name}.jsonl', s.name, best=best2, main=evalcb)
+        if cfg.escalate.enabled:
+            def on_checked(kind, res):
+                run.status(escalate={**(run.status().get('escalate') or {}), kind: res})
+                run.log(f"stop rule {kind} at {res['step']}: {'FIRED' if res['fired'] else 'ok'} ({res['reason']})")
+            escalate = EscalateStop(cfg.escalate, evalcb, history=eval_history, done=run.status().get('escalate'),
+                                    on_checked=on_checked, on_event=run.event)
+
+        def expect(n):
+            on = lambda start: n + offset >= start
+            rt, ce = cfg.env.retry, cfg.crash_emphasis
+            return {'lr_scale': cfg.lr_decay.scale(n + offset) if cfg.lr_decay.enabled else None,
+                    'retry_on': on(rt.start_step) if rt.enabled else None,
+                    'crash_factor': (ce.factor if on(ce.start_step) else 1.) if ce.enabled else None}
+        checks = StartChecks(expect, on_record=lambda rec: run.status(
+            start_checks=(run.status().get('start_checks') or []) + [rec]))
     plateau = PlateauStop(cfg.stop, evalcb, history=plateau_history, on_event=run.event)
     wall = WallClockLimit(cfg.max_wall_h, t0=t0, on_event=run.event)
     ckpt = CheckpointCallback(cfg.checkpoint_interval, d / 'checkpoints', buffer_every=cfg.buffer_save_interval,
                               buffer_saver=saver)
     phase = PhaseCallback(unfreeze_at, on_event=run.event, actor_lr=cfg.warm.actor_lr if cfg.agent.init_mode == 'bc' else None)
-    cbs = ([schedule] if schedule else []) + list(pre) + [lrd] + ([retry] if retry else []) + ([crash] if crash else []) + [phase, guard, stats] \
-        + ([focus] if focus else []) + [evalcb, plateau, ckpt, wall]
+    cbs = ([schedule] if schedule else []) + list(pre) + [lrd] + ([retry] if retry else []) + ([crash] if crash else []) \
+        + ([checks] if checks else []) + [phase, guard, stats] \
+        + ([focus] if focus else []) + [evalcb] + ([second_cb] if second_cb else []) + [plateau] \
+        + ([escalate] if escalate else []) + [ckpt, wall]
     return cbs, guard, wall, plateau
 
 
 def _learn_and_finish(run, model, cbs, guard, wall, plateau, total):
     from ..runs import record_phase
-    from .callbacks import save_model_atomic, save_replay_buffer_atomic, BonusScheduleCallback
+    from .callbacks import save_model_atomic, save_replay_buffer_atomic, BonusScheduleCallback, EscalateStop
     cfg, d = run.cfg, run.dir
     schedule = next((c for c in cbs if isinstance(c, BonusScheduleCallback)), None)
+    escalate = next((c for c in cbs if isinstance(c, EscalateStop)), None)
     run.t_learn, run.step0 = time.time(), model.num_timesteps
     run.t_unfreeze = run.step_unfreeze = None
     run.status(phase='rl' if not model.freeze_actor else 'online_warmup', state='running')
@@ -369,12 +453,13 @@ def _learn_and_finish(run, model, cbs, guard, wall, plateau, total):
     save_model_atomic(model, d / 'checkpoints' / 'last.zip')
     reason = ('collapsed' if guard.collapsed else 'plateau' if plateau.triggered
               else 'report_complete' if schedule is not None and schedule.stopped
+              else escalate.reason if escalate is not None and escalate.triggered
               else 'wall_clock_limit' if wall.triggered else 'completed')
     if cfg.save_replay_buffer:
         save_replay_buffer_atomic(model, d / 'replay_buffer.pkl')
         run.status(replay_buffer_step=int(model.num_timesteps))
     extra = {}
-    offset = run.status().get('lifetime_steps_offset')
+    offset = run.status().get('lifetime_steps_offset')   # (M1 transfer runs leave it unset: provenance only)
     if offset is not None:   # warm start: steps of the source model + this run's steps
         extra['lifetime_timesteps'] = int(offset) + int(model.num_timesteps)
     run.status(phase='done', state=reason, stop_reason=reason, num_timesteps=int(model.num_timesteps),
@@ -568,11 +653,19 @@ def run_pipeline(cfg, run_name, *, allow_dirty=False, argv=None):
     if (cfg.agent.init_mode == 'warm') != (cfg.init_from is not None):
         raise ValueError("init_from is required for init_mode 'warm' and only allowed with it "
                          f'(init_mode {cfg.agent.init_mode!r}, init_from {cfg.init_from!r})')
-    if cfg.init_from is not None and cfg.warm.init_buffer is None:   # recorded in config.json
+    transfer = cfg.agent.init_mode == 'warm' and cfg.warm.transfer
+    if cfg.warm.transfer and not transfer:
+        raise ValueError("warm.transfer needs init_mode 'warm'")
+    if transfer and cfg.warm.init_buffer is not None:
+        raise ValueError('warm.transfer starts from demos on the new track: warm.init_buffer must be None')
+    if transfer and cfg.second_eval.enabled and not cfg.best.enabled:
+        raise ValueError('second_eval needs the M1 best rule (best.enabled)')
+    if cfg.init_from is not None and cfg.warm.init_buffer is None and not transfer:   # recorded in config.json
         from .agent import default_init_buffer
         cfg = replace(cfg, warm=replace(cfg.warm, init_buffer=default_init_buffer(cfg.init_from)))
     if cfg.init_from is not None:   # QA m2: refuse before the run folder exists (it would block a relaunch)
-        need = [Path(cfg.init_from), Path(cfg.init_from).resolve().parents[1] / 'config.json', Path(cfg.warm.init_buffer)]
+        need = [Path(cfg.init_from), Path(cfg.init_from).resolve().parents[1] / 'config.json'] \
+            + ([] if transfer else [Path(cfg.warm.init_buffer)])
         missing = [str(p) for p in need if not p.is_file()]
         if missing:
             print(f'refusing to warm start: missing {missing}')
@@ -701,6 +794,13 @@ def run_pipeline(cfg, run_name, *, allow_dirty=False, argv=None):
             pr = probe(model, envs['probe'], starts)
             baseline = pr.mean_progress_m
             run.status(bc_baseline_m=baseline, bc_probe=pr.progress_m, baseline_source='bias_only')
+        elif a.init_mode == 'warm' and transfer:
+            code = _transfer_init(run, model, cfg, envs, starts, prov, qss, tsha)
+            if code is not None:
+                return code
+            baseline = run.status()['bc_baseline_m']
+            unfreeze_at = critic_check_at = cfg.warm.critic_warmup_steps
+            buffer_saved_step = 0 if cfg.buffer_save_interval else None
         elif a.init_mode == 'warm':
             from .agent import warm_start, preload_buffer, InitMismatch, RelabelUnresolved
             aux = {}
@@ -766,11 +866,20 @@ def run_pipeline(cfg, run_name, *, allow_dirty=False, argv=None):
         if r4 is not None:
             prov['r4'] = r4
             write_json(run_dir / 'provenance.json', prov)
+        second = second_eval_set(cfg)                   # M1 (None while off)
+        if second is not None:
+            prov['second_eval'] = {'name': cfg.second_eval.name, 'track': second['track'].name,
+                                   'track_path_sha256': track_sha256(second['track']),
+                                   'qss_lap_time_s': float(second['qss'].lap_time_s),
+                                   'corner_table': second['table'].summary() if second['table'] is not None else None,
+                                   'reference': reference_metadata(cfg.second_eval.env, second['envs']['eval_det'],
+                                                                   second['track'], second['qss'])}
+            write_json(run_dir / 'provenance.json', prov)
         # --- steps 4b + 5 ---
         cbs, guard, wall, plateau = _callbacks(run, model, envs, starts, baseline, unfreeze_at=unfreeze_at,
                                                t0=run.t0, buffer_saved_step=buffer_saved_step,
                                                critic_check_at=critic_check_at, focus_seed=seed,
-                                               focus_state=focus_init, pre=pre_cbs)
+                                               focus_state=focus_init, pre=pre_cbs, second=second)
         return _learn_and_finish(run, model, cbs, guard, wall, plateau, cfg.total_timesteps)
     except BaseException as e:
         run.status(state='error', stop_reason=f'{type(e).__name__}: {e}', traceback=traceback.format_exc())
@@ -814,6 +923,80 @@ def warm_offline_phase(run, model, cfg, lifetime_offset, aux, table):
         return None
     run.status(state='throttle_gate_failed', stop_reason=f'throttle gate: {why}')    # spec §2.2: stop, report
     return why
+
+
+def _transfer_init(run, model, cfg, envs, starts, prov, qss, tsha):
+    """M1 cross-track warm start (docs/specs/MONZA_driver_m1.md §2.1-2.4, §6.1), after build_model: agent.warm_start
+    with warm.transfer (sha256 asserted, env diffs only in warm.transfer_env_diffs; actor, critics + targets, log alpha,
+    Adam states; actor + alpha frozen), the second evaluation env checked against the source env (same_env_as_init,
+    all but eval_laps), demos on this run's env (ensure_demos, gate + fallback as the BC path), prefill of the replay
+    buffer (no BC, nothing else in it), offline critic phase (warm.offline_critic_grad_steps, 0 for M1), guard
+    baseline = probe of the loaded actor on this track, replay buffer saved at step 0. status.json gets init_from,
+    the prefill, bc_baseline_m; lifetime_steps_offset is NOT set (the source lifetime goes to provenance.json only, so
+    every schedule runs on this run's own step axis). Returns None, or an exit code (init_mismatch, demo gate)."""
+    import json as _json
+    from ..runs import write_json, record_phase
+    from .agent import warm_start, transfer_env_diffs, InitMismatch
+    from .demos import ensure_demos, load_demos, prefill_replay_buffer, DemoGateFailed
+    from .evaluate import probe
+    d = run.dir
+    if (d / 'bc').is_dir() and not any((d / 'bc').iterdir()):   # make_run_dir's bc/: no BC here (M1 §4)
+        (d / 'bc').rmdir()
+    try:
+        init = warm_start(model, cfg.init_from, cfg)
+        if cfg.second_eval.enabled and cfg.second_eval.same_env_as_init:
+            src_env = _json.loads((Path(init['path']).parents[1] / 'config.json').read_text())['env']
+            _, bad = transfer_env_diffs(src_env, cfg.second_eval.env.to_dict(), ('eval_laps',))
+            if bad:
+                raise InitMismatch('second_eval.env differs from the source run env outside eval_laps: '
+                                   + ', '.join(f'{k} {a!r} -> {b!r}' for k, a, b in bad))
+    except InitMismatch as e:
+        run.status(state='init_mismatch', stop_reason=str(e))
+        run.log(str(e))
+        return EXIT_INIT_MISMATCH
+    prov['init_from'] = {k: init.get(k) for k in ('path', 'sha256', 'src_num_timesteps', 'src_rlsetup_commit',
+                                                  'src_config_sha256', 'src_alpha', 'src_lifetime_steps_offset',
+                                                  'lifetime_steps_offset', 'transfer_env_diffs')}
+    prov['init_from']['sha256_expected'] = cfg.warm.init_sha256
+    prov['init_buffer'] = None
+    write_json(d / 'provenance.json', prov)
+    run.log(f"transfer warm start from {init['path']} (sha256 {init['sha256'][:12]}, source step "
+            f"{init['src_num_timesteps']}, source lifetime {init['lifetime_steps_offset']}, alpha {init['src_alpha']:.4f}); "
+            f"env diffs {[k for k, _, _ in init['transfer_env_diffs']]}")
+    run.status(phase='demos')
+    t = time.time()
+    try:
+        path, meta, used = ensure_demos(cfg.env, cfg.demos, qss, tsha, cfg.demo_dir, start_method=cfg.vec_start_method,
+                                        log=run.log)
+    except DemoGateFailed as e:
+        run.status(state='demo_gate_failed', stop_reason=str(e))
+        run.log(str(e))
+        return EXIT_GATE
+    write_json(d / 'demos.json', {'path': str(path), 'sha256': meta['npz_sha256'], 'key': meta['key'],
+                                  'noise_std': list(used.noise_std), 'summary': meta['summary'],
+                                  'fallback_from': meta.get('fallback_from')})
+    cached = bool(meta.get('cached'))
+    record_phase(d, 'demos', wall_s=time.time() - t, cached=cached, env_steps=0 if cached else meta['summary']['transitions'],
+                 dataset_transitions=meta['summary']['transitions'])
+    prov.update(demo_dataset_sha256=meta['npz_sha256'])
+    write_json(d / 'provenance.json', prov)
+    demos = load_demos(path)
+    fill = prefill_replay_buffer(model.replay_buffer, demos)
+    del demos
+    model.min_train_transitions = 0
+    run.log(f'prefill: {fill}')
+    pr = probe(model, envs['probe'], starts)
+    run.status(bc_baseline_m=pr.mean_progress_m, bc_probe=pr.progress_m, baseline_source='init_from',
+               init_from={k: v for k, v in init.items() if k != 'transfer_env_diffs'}, init_buffer=None, prefill=fill,
+               demo_gate={'clean_fraction': meta['summary']['clean_fraction'], 'min': cfg.demos.min_clean_fraction,
+                          'passed': meta['summary']['clean_fraction'] >= cfg.demos.min_clean_fraction})
+    if warm_offline_phase(run, model, cfg, 0, {}, None) is not None:     # no throttle gate here: never fails
+        return EXIT_GATE
+    if cfg.buffer_save_interval:          # the step-0 evaluation writes last.zip; keep the pair (demo prefill)
+        from .callbacks import save_replay_buffer_atomic
+        save_replay_buffer_atomic(model, d / 'replay_buffer.pkl')
+        run.status(replay_buffer_step=0)
+    return None
 
 
 def _throttle_gate_batch(model, probe):
@@ -918,6 +1101,12 @@ def resume_pipeline(run_dir, overrides=(), *, argv=None, allow_dirty=False, allo
         if dirty and not allow_dirty:
             refused.append((EXIT_DIRTY, 'rlsetup has uncommitted changes and the run has strict_provenance '
                                         '(commit, or pass --allow-dirty)'))
+        last_reason = str(status.get('stop_reason') or '')
+        if last_reason.startswith('escalate_') and not any(o.split('=', 1)[0].strip().startswith('escalate.')
+                                                           for o in overrides):
+            refused.append((EXIT_OK, f'the run stopped itself by stop rule {last_reason} (M1 §5): Ibrahim decides the '
+                                     'next step; resume with an escalate.* override to continue (e.g. --set '
+                                     'escalate.e2_step=3000000, or --set escalate.enabled=False)'))
         if refused:
             add_event(run_dir, 'resume_refused', reasons=[r for _, r in refused], code=code, argv=argv)
             for _, r in refused:
@@ -1007,7 +1196,9 @@ def resume_pipeline(run_dir, overrides=(), *, argv=None, allow_dirty=False, allo
             critic_check_done=any('critic_check' in r for r in evals),
             plateau_history=[plateau_entry(r) for r in evals],
             best_aided_lap2=min(aided) if aided else float('inf'), bonus_state=bonus_state,
-            focus_seed=seed, focus_state=focus_state, eval_history=evals, pre=pre_cbs)
+            focus_seed=seed, focus_state=focus_state, eval_history=evals, pre=pre_cbs,
+            second=second_eval_set(cfg) if cfg.total_timesteps > n else None,
+            second_history=read_jsonl(run_dir / f'evals_{cfg.second_eval.name}.jsonl') if cfg.second_eval.enabled else ())
         remaining = cfg.total_timesteps - n
         if remaining <= 0:
             log('nothing to do: total_timesteps already reached')

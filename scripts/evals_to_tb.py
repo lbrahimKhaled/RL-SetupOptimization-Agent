@@ -9,7 +9,8 @@ Appends to <seed_dir>/tb_evals/: each call writes only evaluations newer than th
 mirrored (kept in tb_evals/last_step.txt) into a new event file in the same folder. TensorBoard
 merges the files of a folder; deleting and rewriting them instead leaves a running TensorBoard
 on the stale, deleted file. Point TensorBoard at the seed folder to see these next to SB3's own
-losses in sb3/.
+losses in sb3/. M1: every evals_<name>.jsonl (second evaluation set, e.g. evals_bcn.jsonl) goes to tb_evals_<name>/
+the same way; the M1 fields (fastest det flying lap, clean counts, gap to QSS, fail sites) are under m1/.
 A warm-started run (status.json 'lifetime_steps_offset' = the source's own offset + the source
 model's steps, chained over warm starts; R3) also gets <seed_dir>/tb_evals_lifetime/ with the same
 scalars at step + offset, so it overlays its source runs' curves on one step axis (R2-9.6):
@@ -120,11 +121,19 @@ def scalars_of(e):
     for k in ('factor', 'marked_share'):
         if k in ce:
             scalars[f'crash_emphasis/{k}'] = ce[k]
+    # --- M1 (docs/specs/MONZA_driver_m1.md §3); absent keys -> nothing written ---
+    for k in ('det_fastest_s', 'det_n_flying', 'sto_clean', 'sto_fastest_s', 'sto_mean_clean_s', 'gap', 'critic_loss'):
+        if k in e:
+            scalars[f'm1/{k}'] = e[k]
+    if 'best_eligible' in e:
+        scalars['m1/best_eligible'] = float(bool(e['best_eligible']))
+    for where, k in ((e.get('fail_sites') or {}).get('sto') or {}).items():
+        scalars[f'm1_fail_sto/{where.replace(" ", "_")}'] = k
     return scalars
 
 
-def mirror(seed_dir, out_name='tb_evals', offset=0):
-    """Write the evaluations newer than <out>/last_step.txt to a new event file in
+def mirror(seed_dir, out_name='tb_evals', offset=0, evals_name='evals.jsonl'):
+    """Write the evaluations of <seed_dir>/<evals_name> newer than <out>/last_step.txt to a new event file in
     <seed_dir>/<out_name> at step + offset. Returns the number of evaluations written."""
     seed_dir = Path(seed_dir)
     out = seed_dir / out_name
@@ -132,7 +141,7 @@ def mirror(seed_dir, out_name='tb_evals', offset=0):
     marker = out / 'last_step.txt'
     last = int(marker.read_text()) if marker.exists() else -1
     writer, written = None, 0
-    for line in (seed_dir / 'evals.jsonl').read_text().splitlines():
+    for line in (seed_dir / evals_name).read_text().splitlines():
         try:
             e = json.loads(line)
         except json.JSONDecodeError:   # line being written right now
@@ -160,6 +169,8 @@ def main(seed_dir):
     offset = json.loads(status.read_text()).get('lifetime_steps_offset') if status.exists() else None
     if offset is not None:
         mirror(seed_dir, 'tb_evals_lifetime', int(offset))
+    for extra in sorted(seed_dir.glob('evals_*.jsonl')):   # M1 second evaluation set: evals_<name> -> tb_evals_<name>
+        mirror(seed_dir, f'tb_{extra.stem}', 0, extra.name)
 
 
 if __name__ == '__main__':

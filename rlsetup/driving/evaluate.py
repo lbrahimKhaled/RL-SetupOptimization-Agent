@@ -539,6 +539,8 @@ def evaluate_model(model, envs, cfg, *, laps_path=None):
     if laps_path is not None:
         save_lap_npz(det, laps_path)
     out = {'det_clean': det.clean, 'det_termination': det.termination, 'det_truncation': det.truncation,
+           'det_lap_times_s': [float(t) for t in det.lap_times_s],
+           'det_end_s': float(det.trace['s'][-1]) if len(det.trace.get('s', ())) else None,
            'lap1_s': det.lap1_s, 'lap2_s': det.lap2_s,
            'lap_diff_s': abs(det.lap1_s - det.lap2_s) if det.lap2_s is not None else None,
            'det_return': det.episode_return, 'det_decisions': det.decisions,
@@ -594,4 +596,51 @@ def evaluate_model(model, envs, cfg, *, laps_path=None):
                n_updates=int(model._n_updates), eval_wall_s=time.perf_counter() - t0)
     if table is not None:
         out.update(sto_corners=sto_corners, q_vs_mc_bonus_w=w)
+    return out
+
+
+# --- M1 per-track evaluation fields (docs/specs/MONZA_driver_m1.md §3) --------------------------------
+def failure_site(s, units, length):
+    """Where Track.path station s [m] lies relative to the corner units (dicts with name, start_m, exit_m, apexes_m;
+    windows may wrap through 0): inside a window -> {where: name, in_window, m_from_start, m_from_last_apex (+ =
+    after it)}; else {where: 'after <name>', m_after_exit, m_to_next_start} of the unit whose exit precedes s.
+    (Moved here from scripts/track_transfer_probe.py, unchanged.)"""
+    s, L = float(s) % length, float(length)
+    for u in units:
+        d = (s - u['start_m']) % L
+        if d <= (u['exit_m'] - u['start_m']) % L:
+            a = (u['apexes_m'][-1] - u['start_m']) % L
+            return {'s_m': s, 'where': u['name'], 'in_window': True, 'm_from_start': d, 'm_from_last_apex': d - a}
+    prev = min(units, key=lambda u: (s - u['exit_m']) % L)
+    nxt = min(units, key=lambda u: (u['start_m'] - s) % L)
+    return {'s_m': s, 'where': f"after {prev['name']}", 'in_window': False, 'm_after_exit': (s - prev['exit_m']) % L,
+            'next': nxt['name'], 'm_to_next_start': (nxt['start_m'] - s) % L}
+
+
+def transfer_fields(rec, table, qss_line_s):
+    """M1 fields of an evaluate_model record `rec` (every completed lap is clean: off-track ends the episode):
+    det_flying_s = deterministic laps 2.. [s], det_fastest_s (None without a flying lap), det_n_flying, sto_fastest_s /
+    sto_mean_clean_s over the clean stochastic laps [s] (None without one), gap = det_fastest_s / qss_line_s (QSS lap on
+    xi_ref [s], e.g. table.lap_time_s), fail_sites = {'det': failure_site of the deterministic end (None if all laps
+    completed), 'sto': {where: count}} with failure_site's 'where' (unit name or 'after <unit>'). `table`: the track's
+    corner table (None: no fail sites). Returns a new dict."""
+    from .env import TERMINAL_FAILURES
+    flying = [float(t) for t in (rec.get('det_lap_times_s') or [])[1:]]
+    clean = [float(s['lap_s']) for s in rec.get('sto_laps') or () if s.get('clean') and s.get('lap_s') is not None]
+    fastest = min(flying) if flying else None
+    out = {'det_flying_s': flying, 'det_fastest_s': fastest, 'det_n_flying': len(flying),
+           'sto_fastest_s': min(clean) if clean else None,
+           'sto_mean_clean_s': float(np.mean(clean)) if clean else None,
+           'qss_line_s': float(qss_line_s), 'gap': None if fastest is None else fastest / float(qss_line_s)}
+    if table is not None:
+        L = float(table.length)
+        det = None
+        if rec.get('det_termination') in TERMINAL_FAILURES and rec.get('det_end_s') is not None:
+            det = failure_site(rec['det_end_s'], table.units, L)
+        sto = {}
+        for s in rec.get('sto_laps') or ():
+            if s.get('fail_s') is not None:
+                where = failure_site(s['fail_s'], table.units, L)['where']
+                sto[where] = sto.get(where, 0) + 1
+        out['fail_sites'] = {'det': det, 'sto': sto}
     return out

@@ -76,20 +76,7 @@ def transfer_env_config(env_cfg, track_name, reference):
     return cfg, changes
 
 
-def failure_site(s, units, length):
-    """Where Track.path station s [m] lies relative to the corner units (dicts with name, start_m, exit_m, apexes_m;
-    windows may wrap through 0): inside a window -> {where: name, in_window, m_from_start, m_from_last_apex (+ =
-    after it)}; else {where: 'after <name>', m_after_exit, m_to_next_start} of the unit whose exit precedes s."""
-    s, L = float(s) % length, float(length)
-    for u in units:
-        d = (s - u['start_m']) % L
-        if d <= (u['exit_m'] - u['start_m']) % L:
-            a = (u['apexes_m'][-1] - u['start_m']) % L
-            return {'s_m': s, 'where': u['name'], 'in_window': True, 'm_from_start': d, 'm_from_last_apex': d - a}
-    prev = min(units, key=lambda u: (s - u['exit_m']) % L)
-    nxt = min(units, key=lambda u: (u['start_m'] - s) % L)
-    return {'s_m': s, 'where': f"after {prev['name']}", 'in_window': False, 'm_after_exit': (s - prev['exit_m']) % L,
-            'next': nxt['name'], 'm_to_next_start': (nxt['start_m'] - s) % L}
+from rlsetup.driving.evaluate import failure_site   # noqa: E402 (moved there for M1; re-exported)
 
 
 def sto_summary(eps):

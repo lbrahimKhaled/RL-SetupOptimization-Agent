@@ -175,6 +175,16 @@ class WarmStartConfig:
     throttle_gate_batch: int = 4096
     throttle_gate_tol: float = .01
     throttle_gate_blocks: int = 5
+    # M1 cross-track warm start (docs/specs/MONZA_driver_m1.md §2.1, §6.1; omitted from config.json while all at their
+    # defaults): transfer = load actor, critics + targets, log alpha and the three Adam states from init_from (as
+    # 'warm'), but on another track: no init buffer (init_buffer must stay None), the env may differ from the source's
+    # config.json only in the dotted fields transfer_env_diffs (anything else -> init_mismatch), and the replay buffer
+    # is prefilled with demos collected on this run's env (ensure_demos + prefill_replay_buffer, no BC).
+    # init_sha256: sha256 the init_from file must have (None = not checked).
+    transfer: bool = False
+    init_sha256: str | None = None
+    transfer_env_diffs: tuple = ('track', 'reference', 'reward.split_units', 'reward.split_at_m', 'retry.start_step',
+                                 'eval_laps')
 
 
 @dataclass(frozen=True)
@@ -280,6 +290,55 @@ class CrashEmphasisConfig:
             raise ValueError(f'invalid crash_emphasis {self}')
 
 
+@dataclass(frozen=True)
+class BestRuleConfig:
+    """M1 best rule (docs/specs/MONZA_driver_m1.md §3), the same for every evaluated track. Off by default (omitted
+    from config.json): best.zip / best_aided.zip as before. On: an evaluation at step > 0 is eligible if its
+    deterministic episode completed >= min_det_flying flying laps (laps 2..eval_laps) and >= min_sto_clean of its
+    stochastic 1-lap episodes were clean; score = det_fastest_s (fastest deterministic flying lap [s]); a score within
+    tie_s [s] of the current best is decided by more sto_clean, then by the lower sto_fastest_s. A new best overwrites
+    checkpoints/best_<name>.zip (and laps/<name>_best_det.npz); best.zip / best_aided.zip are never written and the
+    deterministic trace is kept only for the last evaluation (laps/<name>_last_det.npz), not per step.
+    name = the run's own track's tag (the second evaluation set has its own SecondEvalConfig.name)."""
+    enabled: bool = False
+    name: str = 'main'
+    min_det_flying: int = 2
+    min_sto_clean: int = 7               # of EvalConfig.stochastic_laps (Ibrahim, 27 Nov 2026: 7/10)
+    tie_s: float = .05
+
+
+@dataclass(frozen=True)
+class SecondEvalConfig:
+    """M1 §3: a second evaluation set on another track (Barcelona while training on Monza), built in the main process
+    from `env` (its own track, xi_ref, split points and data/ caches), at step 0, every `interval` steps and at the end,
+    with `stochastic_laps` stochastic laps (seeds EvalConfig.seed + k) and the TrainConfig.best rule (best_<name>.zip).
+    Records go to evals_<name>.jsonl; it never saves last.zip or the replay buffer. same_env_as_init: `env` must equal
+    the init_from source run's config.json env except eval_laps (checked at the start of a fresh run). Off by
+    default (omitted from config.json)."""
+    enabled: bool = False
+    name: str = 'second'
+    env: EnvConfig = field(default_factory=EnvConfig)
+    interval: int = 250_000
+    stochastic_laps: int = 10
+    same_env_as_init: bool = True
+
+
+@dataclass(frozen=True)
+class EscalateConfig:
+    """M1 §5 stop rules on the run's own (main-track) evaluations; each is checked once, at the first step >= its step
+    (None = never), and a firing check stops the run gracefully (final evaluation, last.zip + replay buffer saved,
+    stop_reason 'escalate_E1' / 'escalate_E2'). A resume after that is refused unless it passes an escalate.* override.
+    E1: no evaluation so far had det_n_flying >= e1_min_det_flying AND the best sto_clean so far is <= e1_max_sto_clean.
+    E2: the fastest deterministic flying lap of any evaluation so far (None = none) is > e2_max_fastest_s [s]
+    (94.0 = 1.086 x Monza's 86.54 s QSS on the line). Off by default (omitted from config.json)."""
+    enabled: bool = False
+    e1_step: int | None = 750_000
+    e1_min_det_flying: int = 1
+    e1_max_sto_clean: int = 2
+    e2_step: int | None = 2_000_000
+    e2_max_fastest_s: float = 94.
+
+
 R2_TRAIN_KEYS = ('bonus_schedule', 'focus_update')      # TrainConfig blocks of the R2 training aids
 R2_AGENT_KEYS = ('low_noise_envs', 'low_noise_std_scale')
 R3_WARM_KEYS = ('pre_exit_horizon', 'pre_exit_warn_q', 'pre_exit_warn_blocks')   # omitted like the R2 blocks
@@ -287,6 +346,8 @@ R4_WARM_KEYS = ('speed_relabel', 'speed_relabel_max_unresolved', 'fallback_steps
 R4_EVAL_KEYS = ('full_throttle_pedal', 'brake_pedal')   # omitted (at defaults) unless an R4 term is on
 R6_WARM_KEYS = ('throttle_relabel', 'offline_critic_lr_scale', 'throttle_gate_batch', 'throttle_gate_tol',
                 'throttle_gate_blocks')                 # omitted while all at their defaults
+M1_WARM_KEYS = ('transfer', 'init_sha256', 'transfer_env_diffs')   # omitted while all at their defaults
+M1_TRAIN_KEYS = ('best', 'second_eval', 'escalate')     # TrainConfig blocks omitted while at their defaults
 
 
 @dataclass(frozen=True)
@@ -306,7 +367,10 @@ class TrainConfig:
     focus_update: FocusUpdateConfig = field(default_factory=FocusUpdateConfig)         # R2 (focus)
     lr_decay: LrDecayConfig = field(default_factory=LrDecayConfig)     # omitted from config.json while off
     crash_emphasis: CrashEmphasisConfig = field(default_factory=CrashEmphasisConfig)   # omitted while off
-    lifetime_schedules: bool = False     # R6 §2.3: LrDecay / Retry / CrashEmphasis callbacks read num_timesteps +
+    best: BestRuleConfig = field(default_factory=BestRuleConfig)          # M1; omitted while off
+    second_eval: SecondEvalConfig = field(default_factory=SecondEvalConfig)   # M1; omitted while off
+    escalate: EscalateConfig = field(default_factory=EscalateConfig)      # M1; omitted while off
+    lifetime_schedules: bool = False    # R6 §2.3: LrDecay / Retry / CrashEmphasis callbacks read num_timesteps +
                                          # status lifetime_steps_offset (warm start: the source's lifetime steps),
                                          # so a warm-started run continues the source's schedules. Omitted while off
     init_from: str | None = None        # model .zip for init_mode 'warm' (absolute; CLI --init-from);
@@ -322,12 +386,13 @@ class TrainConfig:
     total_timesteps: int = 2_000_000     # PLACEHOLDER until the smoke-run extrapolation (§11)
     max_wall_h: float | None = None      # PLACEHOLDER: per seed; set from Ibrahim's compute budget
                                          # (D2 question 2). None = no wall-clock limit
-    checkpoint_interval: int = 100_000   # checkpoints/step_<n>.zip
+    checkpoint_interval: int | None = 100_000   # checkpoints/step_<n>.zip; None (or 0) = no step_<n>.zip at all
+                                         # (M1 §4; last.zip is still written at every evaluation)
     save_replay_buffer: bool = True      # replay_buffer.pkl at the end / wall-limit stop (D3); False
                                          # disables every buffer save, incl. the periodic one below
     replay_buffer_save_every: int | None = None   # steps between periodic replay_buffer.pkl saves
-                                         # (atomic, for crash-safe resume); None = checkpoint_interval,
-                                         # 0 = only at the end. ~1.3 GB per save at buffer_size 1M.
+                                         # (atomic, for crash-safe resume); None = checkpoint_interval
+                                         # (none if that is None), 0 = only at the end. ~1.3 GB per save at buffer_size 1M.
                                          # When > 0 the buffer is also saved at every evaluation,
                                          # together with last.zip (QA D2 m4)
     resume_empty_buffer_min_batches: int = 10   # resume WITHOUT replay_buffer.pkl: no gradient updates
@@ -371,6 +436,14 @@ class TrainConfig:
         if all(getattr(self.warm, k) == getattr(WarmStartConfig(), k) for k in R6_WARM_KEYS):
             for k in R6_WARM_KEYS:
                 del d['warm'][k]
+        if all(getattr(self.warm, k) == getattr(WarmStartConfig(), k) for k in M1_WARM_KEYS):
+            for k in M1_WARM_KEYS:
+                del d['warm'][k]
+        for k in M1_TRAIN_KEYS:
+            if getattr(self, k) == type(getattr(self, k))():
+                del d[k]
+        if 'second_eval' in d:
+            d['second_eval']['env'] = self.second_eval.env.to_dict()
         if not self.lifetime_schedules:
             del d['lifetime_schedules']
         return d
@@ -380,7 +453,9 @@ class TrainConfig:
         """Steps between periodic replay-buffer saves; 0 = none (only the final save)."""
         if not self.save_replay_buffer:
             return 0
-        return self.checkpoint_interval if self.replay_buffer_save_every is None else int(self.replay_buffer_save_every)
+        if self.replay_buffer_save_every is None:
+            return int(self.checkpoint_interval or 0)
+        return int(self.replay_buffer_save_every)
 
     @property
     def utd(self):
@@ -731,6 +806,65 @@ def _bcn_f1_r6_scratch_smoke():
                    guard=replace(c.guard, interval=5_000))
 
 
+BCN_F1_R6B_RUN = 'runs/mac/D2/bcn_f1_r6b/seed0'
+# M1 init (docs/specs/MONZA_driver_m1.md §0.1, Ibrahim): R6b's best_aided.zip (the A3 driver), sha256 asserted on load.
+MONZA_M1_INIT = str(Path(__file__).resolve().parents[2] / BCN_F1_R6B_RUN / 'checkpoints' / 'best_aided.zip')
+R6B_BEST_AIDED_SHA256 = 'a57d0136aa1a7a7fcafeee7f7e9375fcc7797a8ce088088b0b9ad5152bb69654'
+# xi_ref on Monza: IQP min-curvature line, 3.0 m width allowance (= R6b's construction; the probe's
+# runs/monza_probe/line_Monza_iqp_w3.csv copied byte-identically; footprint fit 100 %, min clearance +0.32 m).
+LINE_MONZA_IQP_W3 = 'csv:docs/results/monza_line/line_iqp_w3.csv'
+M1_EVAL_LAPS = 6                       # M1 §3: deterministic episode of 6 laps (laps 2-6 flying)
+
+
+def _monza_f1_m1():
+    """M1 (docs/specs/MONZA_driver_m1.md incl. Ibrahim's decisions of 27 Nov 2026): R6b's driver fine-tuned on Monza.
+    Cross-track warm start (warm.transfer) from R6b best_aided.zip (sha256 asserted): actor, critics + targets, log alpha
+    (0.0607) and the three Adam states; step counter 0; no init buffer, the buffer is prefilled with 200k Monza demo
+    transitions (R6b's demo config: noise (0.05, 0.1, 0.1), fraction 0.5-0.8, gate 0.8; no BC, no Barcelona rows).
+    Env = R6b's (bcn_f1_r6 preset) with only track Monza, xi_ref IQP w3.0 on Monza, no manual split points (every unit
+    splits at its last apex), retries from step 0 and eval_laps 6; reward weights per metre, car sf70h_f1, setup
+    bcn_f1_best, brakes, throttle remap, obs, starts unchanged. 20k env steps of online critic phase (actor + alpha
+    frozen, no offline grad steps), then the unfreeze; actor lr 1e-4, critic 3e-4, lr scale 1.0 to 3.0M, linear decay to
+    0.01 at 6.0M, held to 6.5M (own step axis: lifetime_schedules off); alpha learned (target -3); crash emphasis x3 from
+    step 0; guard as R6b (0.4, window 200k, baseline = the R6b probe on Monza). Evaluation: Monza every 100k (6-lap
+    det + 10 stochastic laps), Barcelona with R6b's env verbatim (6-lap det) every 250k, both at 0 and the end; best
+    rule per track (>= 2 det flying laps and >= 7/10 clean stochastic, fastest det flying lap) -> best_monza.zip /
+    best_bcn.zip; no step_*.zip, no best.zip / best_aided.zip; last.zip + replay_buffer.pkl overwritten at every Monza
+    evaluation. Stop rules E1 (750k) / E2 (2.0M). Run name: monza_f1_m1 (runs/mac/D2)."""
+    c = _bcn_f1_r6()
+    env = replace(c.env, track='Monza', reference=LINE_MONZA_IQP_W3, eval_laps=M1_EVAL_LAPS,
+                  reward=replace(c.env.reward, split_units=(), split_at_m=()),
+                  retry=replace(c.env.retry, start_step=0))
+    return replace(c, preset='monza_f1_m1', total_timesteps=6_500_000, max_wall_h=None, init_from=MONZA_M1_INIT,
+                   lifetime_schedules=False, env=env,
+                   warm=replace(c.warm, init_buffer=None, relabel=False, speed_relabel=False, throttle_relabel=False,
+                                offline_critic_grad_steps=0, offline_critic_lr_scale=None, critic_warmup_steps=20_000,
+                                actor_lr=1e-4, load_critics=True, load_alpha=True, load_optimizers=True, transfer=True,
+                                init_sha256=R6B_BEST_AIDED_SHA256),
+                   lr_decay=LrDecayConfig(enabled=True, start_step=3_000_000, end_step=6_000_000, floor=.01),
+                   crash_emphasis=replace(c.crash_emphasis, start_step=0),
+                   eval=replace(c.eval, interval=100_000, stochastic_laps=10, seed=0),
+                   checkpoint_interval=None, replay_buffer_save_every=100_000,
+                   best=BestRuleConfig(enabled=True, name='monza', min_det_flying=2, min_sto_clean=7, tie_s=.05),
+                   second_eval=SecondEvalConfig(enabled=True, name='bcn', env=replace(c.env, eval_laps=M1_EVAL_LAPS),
+                                                interval=250_000, stochastic_laps=10, same_env_as_init=True),
+                   escalate=EscalateConfig(enabled=True), vec_start_method='spawn',
+                   stop=replace(c.stop, plateau=False))
+
+
+def _monza_f1_m1_smoke():
+    """monza_f1_m1 compressed (spec §6.6): 150k env steps (max_wall_h 1 only a safety cap), Monza evaluation every 25k
+    with 3 stochastic laps, Barcelona at 0 and 150k (3 stochastic laps), best rule clean bar 2 of the 3 stochastic laps
+    (smoke only), dirty tree allowed. Everything else (demos, 20k frozen phase, lr, alpha, guard, files) as
+    monza_f1_m1; E1 / E2 are not reached."""
+    c = _monza_f1_m1()
+    return replace(c, preset='monza_f1_m1_smoke', total_timesteps=150_000, max_wall_h=1., strict_provenance=False,
+                   eval=replace(c.eval, interval=25_000, stochastic_laps=3),
+                   replay_buffer_save_every=25_000,
+                   best=replace(c.best, min_sto_clean=2),
+                   second_eval=replace(c.second_eval, interval=150_000, stochastic_laps=3))
+
+
 def _f1_r2_smoke():
     """f1_r2 compressed to 150k env steps (R2-9.2): w = 1 until 60k, fade to 0 at 120k,
     reportable from 150k (gap 30k); eval every 25k with 3 stochastic laps, probe every 5k,
@@ -750,7 +884,8 @@ PRESETS = {'full': lambda: TrainConfig(preset='full'), 'smoke': _smoke, 'r1_warm
            'p0_TUMref': _p0_tumref, 'bcn': _bcn, 'bcn_f1_r4': _bcn_f1_r4, 'bcn_f1_r4_w4': _bcn_f1_r4_w4, 'bcn_f1_r4_retry': _bcn_f1_r4_retry, 'bcn_f1_r5': _bcn_f1_r5, 'bcn_f1_r6': _bcn_f1_r6, 'bcn_f1_r6_smoke': _bcn_f1_r6_smoke,
            'bcn_f1_r6_scratch': _bcn_f1_r6_scratch, 'bcn_f1_r6_scratch_smoke': _bcn_f1_r6_scratch_smoke, 'f1_sha': _f1_sha, 'f1_sha_w35': _f1_sha_w35,
            'f1_best_w35': _f1_best_w35, 'f1_r2': _f1_r2, 'f1_r2_smoke': _f1_r2_smoke, 'f1_r3': _f1_r3,
-           'f1_r4': _f1_r4, 'f1_r4_scratch': _f1_r4_scratch}
+           'f1_r4': _f1_r4, 'f1_r4_scratch': _f1_r4_scratch,
+           'monza_f1_m1': _monza_f1_m1, 'monza_f1_m1_smoke': _monza_f1_m1_smoke}
 
 
 # --- dict / override helpers (JSON round trip of nested frozen dataclasses) -------------------------
