@@ -1,0 +1,88 @@
+A3 S5 analysis  (jobs: 436 done, 0 pending, 0 failed)
+bar 0.4 s vs lookup02, delta 0.15 s; g > 0 = faster than lookup02
+
+per run: g vs lookup02 [s] at n (fresh seeds; * = reached), N_bar
+  rl|0      8:0.03 16:0.26 24:0.30 32:0.59* 40:0.40* 48:0.59*  N_bar 32
+  rl|1      8:0.03 16:-0.00 24:0.12 32:0.12 40:0.12 48:0.12  N_bar -
+  rl|2      8:0.03 16:0.05 24:0.03 32:0.08 40:0.08 48:0.12  N_bar -
+  rl|3      8:-0.32 16:0.04 24:0.04 32:0.04 40:-0.05 48:0.02  N_bar -
+  rl|4      8:0.03 16:0.09 24:0.09 32:0.27 40:0.27 48:0.31  N_bar -
+  cmaes|0   8:0.03 16:0.19 24:0.03 32:0.03 40:0.03 48:0.03  N_bar -
+  cmaes|1   8:0.03 16:0.07 24:0.07 32:0.07 40:0.07 48:0.07  N_bar -
+  cmaes|2   8:0.03 16:0.05 24:0.05 32:0.19 40:0.19 48:0.05  N_bar -
+  cmaes|3   8:-0.32 16:-0.12 24:-0.12 32:-0.12 40:0.09 48:0.09  N_bar -
+  cmaes|4   8:0.03 16:-0.12 24:-0.12 32:-0.12 40:-0.12 48:0.16  N_bar -
+  turbo|0   8:0.03 16:-0.27 24:-0.27 32:-0.27 40:-0.27 48:-0.27  N_bar -
+  turbo|1   8:0.03 16:0.07 24:0.07 32:0.42 40:0.60* 48:0.60*  N_bar 40
+  turbo|2   8:0.03 16:0.10 24:0.08 32:0.19 40:0.19 48:0.19  N_bar -
+  turbo|3   8:-0.32 16:0.17 24:0.50* 32:0.50* 40:0.61* 48:0.61*  N_bar 24
+  turbo|4   8:0.03 16:0.03 24:0.13 32:0.17 40:0.17 48:0.31  N_bar -
+  qsscma|0  8:0.03 16:-2.05  N_bar -
+  qsscma|1  8:0.03 16:-1.87  N_bar -
+  qsscma|2  8:0.03 16:-2.10  N_bar -
+  qsscma|3  8:-0.32 16:-2.04  N_bar -
+  qsscma|4  8:0.03 16:-  N_bar -
+
+N_bar per method: values / median / ERT
+  rl      [32, None, None, None, None]  median > 48  ERT 224.0
+  cmaes   [None, None, None, None, None]  median > 48  ERT -
+  turbo   [None, 40, None, 24, None]  median > 48  ERT 104.0
+  qsscma  [None, None, None, None, None]  median > 16  ERT -
+  rl_star [32, None, None, None, None]  median > 48  ERT 224.0
+
+claim "RL (N*) needs fewer driven setups than X" (>= 3 of 5):
+  vs cmaes   lower 1 higher 0 tie 4 undetermined 0 -> no claim (sign p 0.500)
+  vs turbo   lower 1 higher 2 tie 2 undetermined 0 -> no claim (sign p 0.875)
+  vs qsscma  lower 0 higher 0 tie 0 undetermined 5 -> no claim (sign p nan)
+
+contrasts d = label(X pick) - label(RL pick) [s] per repeat; mean, 95 % CI, one-sided 95 % LB (df 4)
+  cmaes         [0.56 0.06 0.07 -0.08 0.15] mean 0.151 CI [np.float64(-0.147), np.float64(0.45)] LB -0.078
+  turbo         [0.86 -0.48 -0.07 -0.59 -0.01] mean -0.055 CI [np.float64(-0.765), np.float64(0.655)] LB -0.601
+  qsscma        [2.63 2.02 2.23 2.05 -] mean 2.232 CI [np.float64(1.784), np.float64(2.681)] LB 1.901 (unreliable/missing pick)
+  native        [0.97 0.50 0.50 0.40 0.69] mean 0.610 CI [np.float64(0.329), np.float64(0.891)] LB 0.394
+  pert4         [0.29 -0.18 -0.18 -0.28 0.01] mean -0.069 CI [np.float64(-0.35), np.float64(0.212)] LB -0.285
+  rl_production [0.05 0.09 0.07 -0.05 0.02] mean 0.037 CI [np.float64(-0.035), np.float64(0.108)] LB -0.018
+
+(a) vs CMA-ES: LB -0.078 > -0.15: matches True, beats False
+(b) bar: g_r ['0.59', '0.12', '0.12', '0.02', '0.31'] mean 0.232 CI [np.float64(-0.049449475141550236), np.float64(0.5125008210073376)] at bar 1/5 -> False
+SUCCESS (a matches and b): False
+
+zero-driven (10 seeds): g vs lookup02 / vs native [s], reached
+  lookup01   -0.228 / 0.150  False
+  a1_median  -0.219 / 0.192  False
+  z_qss      -2.158 / -1.747  False
+  z_rl       -0.643 / -0.241  False
+
+S5-final setups: mean [s], labelled seeds, clean rate, det full laps
+  native           87.129 10/10 0.85 det 5/10
+  lookup01         86.979 10/10 0.71 det 6/10
+  lookup02         86.751 10/10 0.86 det 7/10
+  pert4            86.450 10/10 0.95 det 7/10
+  residual_actor   86.300 10/10 0.96 det 9/10
+  z_rl             87.366 7/10 0.38 det 3/10 UNRELIABLE
+  z_qss            88.903 8/10 0.27 det 0/10 UNRELIABLE
+  a1_median        86.964 8/10 0.42 det 5/10 UNRELIABLE
+  pick_rl_r0       86.160 10/10 1.00 det 2/10
+  pick_rl_r1       86.626 10/10 1.00 det 10/10
+  pick_rl_r2       86.632 10/10 0.97 det 9/10
+  pick_rl_r3       86.733 10/10 1.00 det 10/10
+  pick_rl_r4       86.444 10/10 0.99 det 10/10
+  pick_cmaes_r0    86.716 10/10 0.92 det 9/10
+  pick_cmaes_r1    86.685 10/10 0.92 det 10/10
+  pick_cmaes_r2    86.703 10/10 0.93 det 10/10
+  pick_cmaes_r3    86.657 10/10 0.82 det 6/10
+  pick_cmaes_r4    86.592 10/10 0.95 det 9/10
+  pick_turbo_r0    87.023 10/10 0.67 det 3/10
+  pick_turbo_r1    86.150 10/10 0.86 det 6/10
+  pick_turbo_r2    86.563 10/10 1.00 det 9/10
+  pick_turbo_r3    86.144 10/10 0.76 det 4/10
+  pick_turbo_r4    86.439 10/10 0.96 det 10/10
+  pick_qsscma_r0   88.826 6/10 0.24 det 0/10 UNRELIABLE
+  pick_qsscma_r1   88.630 7/10 0.27 det 0/10 UNRELIABLE
+  pick_qsscma_r2   88.838 7/10 0.30 det 1/10 UNRELIABLE
+  pick_qsscma_r3   88.759 7/10 0.32 det 0/10 UNRELIABLE
+  prod_rl_r0       86.212 10/10 0.99 det 10/10
+  prod_rl_r1       86.720 10/10 0.88 det 10/10
+  prod_rl_r2       86.703 10/10 0.88 det 9/10
+  prod_rl_r3       86.681 10/10 0.92 det 9/10
+  prod_rl_r4       86.461 10/10 0.97 det 9/10
