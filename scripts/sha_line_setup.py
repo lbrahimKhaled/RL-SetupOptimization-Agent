@@ -40,11 +40,13 @@ from ocd_lap.backend import OCDBackend, StartPose, Inputs
 from ocd_lap.manoeuvres import DT_CONTROL, STEPS, _speed_pedals
 from ocd_lap.track import Track, PLANNING, closed_path, ROOT as OCD_ROOT
 from rlsetup.driving import setups
+from rlsetup.driving.qss_profile import qss_functions
 from rlsetup.provenance import run_provenance
 from bcn_setup_sweep import changes, lowers_car
 from sf70h_f1_checks import ggv_row_valid
 
 TRACK, CAR, SETUP, BRAKE_NM = 'Shanghai', 'sf70h_f1', 'p1_TUM_f1', 15000.
+measure_ggv, lap_time = qss_functions(CAR)   # ocd_lap.qss_lap's for every stock car; rlsetup.ac.qss's if CAR is the AC car (its overrides and engine limit)
 OUT = ROOT / 'docs/results/shanghai_line_setup'
 WIDTHS_M = (4.5, 3.5, 3.0, 2.6)          # w_veh allowances, single QP (2.6 = 2.07 m car + ~0.25 m/side)
 WIDTHS_IQP_M = (4.5, 4.0, 3.5, 3.0, 2.6)  # the same, iterated QP
@@ -137,8 +139,8 @@ def curvature_stats(path):
 
 
 def qss(setup, track, lines, ggv):
-    return {k: qss_lap.lap_time(setup, track, car=CAR, ggv_data=ggv, ers=False, drs=False,
-                                path=p)['lap_time_s'] for k, p in lines.items()}
+    return {k: lap_time(setup, track, car=CAR, ggv_data=ggv, ers=False, drs=False,
+                        path=p)['lap_time_s'] for k, p in lines.items()}
 
 
 def all_lines(track):
@@ -159,7 +161,7 @@ def part_lines():
     track, spec = Track(TRACK), cars.get(CAR)
     setup = setups.get(SETUP)
     t0 = time.perf_counter()
-    ggv = qss_lap.measure_ggv(setup, car=CAR, brake_torque_Nm=BRAKE_NM)
+    ggv = measure_ggv(setup, car=CAR, brake_torque_Nm=BRAKE_NM)
     t_ggv = time.perf_counter() - t0
     lines = all_lines(track)
     rebuilt = lines['w4.5']
@@ -258,7 +260,7 @@ class Evaluator:
         if len(self.rows) >= MAX_EVALS:
             raise RuntimeError('evaluation budget used up')
         t0 = time.perf_counter()
-        ggv, trac, det = qss_lap.measure_ggv(setup, car=CAR, brake_torque_Nm=BRAKE_NM)
+        ggv, trac, det = measure_ggv(setup, car=CAR, brake_torque_Nm=BRAKE_NM)
         valid = np.array([ggv_row_valid(d) for d in det])
         used = (ggv[valid], trac[valid], [d for d, v in zip(det, valid) if v])
         laps = qss(setup, self.track, self.lines, used)

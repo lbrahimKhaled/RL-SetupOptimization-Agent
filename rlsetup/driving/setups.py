@@ -67,6 +67,7 @@ SETUPS = {
 }
 
 
+AC_SETUP = 'ac_default'   # car 'ac_sf70h' only: ACSetup() = the AC SF70H's default setup (docs/specs/AC_CAR_knobs.md)
 HEAVE_DAMPING_F1 = .3   # PLACEHOLDER heave_damping_ratio of p1_TUM_f1 (no F1 source; SF70H_F1_UPGRADE.md §3)
 # Named setups on a car's own Setup class: (named setup, car, knobs kept at the car's default, changes).
 CAR_SETUPS = {
@@ -87,6 +88,9 @@ def get(name):
     if name in CAR_SETUPS:
         base, car, keep, changes = CAR_SETUPS[name]
         return for_car(base, car, keep).replace(**changes)
+    if name == AC_SETUP:                    # the AC car's own default setup (rlsetup.ac.knobs.ACSetup); not a stock ocd_lap Setup
+        from ..ac.knobs import ACSetup
+        return ACSetup()
     if name not in SETUPS:
         raise KeyError(f'unknown setup {name!r} (known: {sorted(SETUPS) + sorted(CAR_SETUPS)})')
     return SETUPS[name]
