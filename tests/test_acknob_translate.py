@@ -65,18 +65,24 @@ def test_t1_default_identity_bit_for_bit(model):
     bad = [k for k in merged if merged[k] != model.default_ocd[k]]
     assert bad == []
     assert not (set(model.fixed_ocd) & tr.OWNED_KEYS)
-    assert len(tr.OWNED_KEYS) == 42 and len(model.fixed_ocd) == 221 - 42
+    assert len(tr.OWNED_KEYS) == 40 and len(model.fixed_ocd) == 221 - 40
+    # O2 revised: the heave springs are owned by the knobs (so the fixed replica keys cannot clobber them), the dampers are fixed replica values
+    assert {S + 'heave.spring_stiffness_Npm.front', S + 'heave.spring_stiffness_Npm.rear'} <= tr.OWNED_KEYS
+    damper_like = {k for k in model.default_ocd if 'damper' in k or 'four_way' in k}
+    assert damper_like and damper_like <= set(model.fixed_ocd) and not damper_like & tr.OWNED_KEYS
 
 
 def test_t1_default_owned_values_equal_the_ac_files(model):
-    """Independent of the translator: the default values are what suspensions.ini / setup.ini say (damper front bump: nearest slider position)."""
+    """Independent of the translator: the default values are what suspensions.ini / setup.ini say (dampers and heave springs: the file values, x2 for the heave)."""
     o = model.default_ocd
     susp = f1modell('suspensions.ini')
     assert o[S + 'vehicle_spring_stiffness_Npm.front'] == float(susp['FRONT']['SPRING_RATE'])
     assert o[S + 'antirollbar_virtual_spring_stiffness_Npm.rear'] == 2 * float(susp['ARB']['REAR'])
     assert o[A + 'static_ride_height_front_m'] == -0.045 and o[A + 'static_ride_height_rear_m'] == -0.09
     assert o[S + 'vehicle_damper_coefficient_Nspm.rear'] == float(susp['REAR']['DAMP_BUMP'])
-    assert o[S + 'four_way_damper.bump_slow_Nspm.front'] == 3470.0       # file 3500 is between the sliders 3470 and 3660
+    assert o[S + 'four_way_damper.bump_slow_Nspm.front'] == 3500.0 == float(susp['FRONT']['DAMP_BUMP'])      # dampers are the file values again (O2 revised)
+    for ax, sect in (('front', 'HEAVE_FRONT'), ('rear', 'HEAVE_REAR')):
+        assert o[S + f'heave.spring_stiffness_Npm.{ax}'] == 2 * float(susp[sect]['SPRING_RATE']) == 240000.0      # AC per hub x2 = OCD half axle force (Jad)
     for w, deg, sign in (('front', 0.0067, 1.), ('rear', 0.0042, -1.)):
         u = float(susp[w.upper()]['TOE_OUT']) / 1e-5
         assert o[S + f'toe_out_rad.{w}_left'] == pytest.approx(math.radians(sign * u * deg), rel=1e-12)
@@ -116,9 +122,9 @@ def expected_changes(name, s, model):
     mass, share = model.default_ocd[P + 'mass_vehicle_kg'], float(susp['BASIC']['CG_LOCATION'])
     out, aero = {}, False
 
-    def gap(axle, k_corner):
+    def gap(axle, k_corner, k_heave=None):
         hub, rng = float(susp[axle.upper()]['HUB_MASS']), float(susp[axle.upper()]['PACKER_RANGE'])
-        k_heave = float(susp['HEAVE_' + axle.upper()]['SPRING_RATE'])
+        k_heave = float(susp['HEAVE_' + axle.upper()]['SPRING_RATE']) if k_heave is None else k_heave
         return max(0.0, rng - ((mass * (share if axle == 'front' else 1 - share)) / 2 - hub) * 9.81 / (k_corner + k_heave))
 
     if name in ('ride_freq_front_hz', 'ride_freq_rear_hz'):
@@ -143,8 +149,11 @@ def expected_changes(name, s, model):
         ax = 'front' if 'front' in name else 'rear'
         deg, sign = {'front': (0.0067, 1.), 'rear': (0.0042, -1.)}[ax]               # research §2.5: deg per unit; rear positive = toe-in (TODO in game)
         out = {S + f'toe_out_rad.{ax}_{lr}': math.radians(sign * getattr(s, f'toe_{ax}_u') * deg) for lr in ('left', 'right')}
-    elif name in ('damp_bump_front_Nspm', 'damp_bump_rear_Nspm'):
-        out = damper_expected(name, getattr(s, name))
+    elif name in ('heave_spring_front_kNpm', 'heave_spring_rear_kNpm'):
+        ax = 'front' if 'front' in name else 'rear'
+        kh = getattr(s, name) * 1000.                                                # AC per hub [N/m]
+        k_corner = float(susp[ax.upper()]['SPRING_RATE'])                           # the corner spring stays at the AC default
+        out = {S + f'heave.spring_stiffness_Npm.{ax}': 2 * kh, S + f'packer.gap_m.{ax}': gap(ax, k_corner, kh)}      # x2 for OCD (axle force, half per corner); gap uses AC's per-hub rate
     return out, aero
 
 
@@ -182,6 +191,33 @@ def test_t2_every_knob_reaches_ocd_and_only_its_keys(gate_off, model):
             else:
                 assert changed == non_aero, (k.name, 'aero keys moved')
     assert checked >= 50
+
+
+def test_damper_keys_helper_matches_the_hand_written_mapping(model):
+    """The dampers are not knobs any more, but `damper_keys` (the extra-override experiments of scripts/ac_damper_study.py) maps each item to the keys of suspensions.ini
+    (bump also sets the plain coefficient, heave x2); the default of every item equals the replica value, and no damper key is owned."""
+    from rlsetup.ac.knobs import DAMPER_ITEMS
+    for name, (item, lo, hi, step, default) in DAMPER_ITEMS.items():
+        for v in (lo, default, hi):
+            assert tr.damper_keys(name, v) == damper_expected(name, v), (name, v)
+        for key, val in tr.damper_keys(name, default).items():
+            assert key in model.fixed_ocd and model.fixed_ocd[key] == val, (name, key)
+
+
+def test_t2_heave_spring_moves_packer_gap_and_only_its_axle(gate_off, model):
+    """A heave knob changes its own heave key (x2) and the packer gap of its axle, no key of the other axle: the whole box of both knobs, real backend path."""
+    backend = make_backend(env_cfg())
+    base, _ = reset_params(backend, ACSetup())
+    assert base[S + 'heave.spring_stiffness_Npm.front'] == base[S + 'heave.spring_stiffness_Npm.rear'] == 240000.0
+    for field, ax, other, values in (('heave_spring_front_kNpm', 'front', 'rear', (80., 100., 120., 180.)), ('heave_spring_rear_kNpm', 'rear', 'front', (70., 100., 120., 150.))):
+        gaps = []
+        for v in values:
+            params, _ = reset_params(backend, ACSetup(**{field: v}))
+            assert params[S + f'heave.spring_stiffness_Npm.{ax}'] == 2000. * v
+            assert params[S + f'heave.spring_stiffness_Npm.{other}'] == base[S + f'heave.spring_stiffness_Npm.{other}']
+            assert params[S + f'packer.gap_m.{other}'] == base[S + f'packer.gap_m.{other}']
+            gaps.append(params[S + f'packer.gap_m.{ax}'])
+        assert gaps == sorted(gaps) and gaps[0] < gaps[2] < gaps[3] and gaps[2] == base[S + f'packer.gap_m.{ax}']      # a stiffer heave spring compresses less: larger gap
 
 
 def test_t2_wing_knobs_move_the_aero_by_ac_model_and_not_the_static_heights(gate_off, model):
@@ -313,6 +349,21 @@ def test_gate_default_passes_and_low_front_height_is_refused(model):
         assert backend.gate_result is None
     finally:
         ac.register(AcCarConfig(), strict=True)
+
+
+def test_gate_at_the_heave_spring_ends(model):
+    """O4 x O2: measured at 90 m/s (4 s hold) with every other knob at the AC default. The front heave spring sets the front ride height (default +2.2 mm, softest +0.2 mm,
+    stiffest +8.4 mm), the rear one the rear (+44 .. +57 mm). Each knob alone passes at both ends; both at MIN together touch the ground by 0.06 mm and are refused."""
+    cfg, d = AcCarConfig(), ACSetup()
+    lo_f, hi_f = d.replace(heave_spring_front_kNpm=80.), d.replace(heave_spring_front_kNpm=180.)
+    lo_r, hi_r = d.replace(heave_spring_rear_kNpm=70.), d.replace(heave_spring_rear_kNpm=150.)
+    g = {n: accar_mod.ground_contact(s, cfg, model) for n, s in (('lo_f', lo_f), ('hi_f', hi_f), ('lo_r', lo_r), ('hi_r', hi_r))}
+    assert all(v['ok'] for v in g.values())
+    assert 0.0000 < g['lo_f']['front_m'] < 0.0005 and 0.0075 < g['hi_f']['front_m'] < 0.0095 and g['lo_f']['front_m'] < 0.0022 < g['hi_f']['front_m']
+    assert 0.040 < g['lo_r']['rear_m'] < g['hi_r']['rear_m'] < 0.060
+    both = accar_mod.ground_contact(d.replace(heave_spring_front_kNpm=80., heave_spring_rear_kNpm=70.), cfg, model)
+    assert not both['ok'] and -0.0003 < both['front_m'] < 0.0
+    assert accar_mod.ground_contact(d.replace(heave_spring_front_kNpm=180., heave_spring_rear_kNpm=150.), cfg, model)['ok']
 
 
 def test_snapping_happens_before_evaluation(gate_off):

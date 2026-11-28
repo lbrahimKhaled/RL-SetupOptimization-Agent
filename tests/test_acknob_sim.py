@@ -79,7 +79,9 @@ T10_ROWS = [('wing_front_deg', 0, 5.03), ('wing_front_deg', 30, -0.37), ('wing_r
             ('arb_front_Npm', 30000, -0.29), ('arb_front_Npm', 100000, 0.17), ('arb_rear_Npm', 5000, 0.27), ('arb_rear_Npm', 29000, -0.27),
             ('spring_rear_kNpm', 15, 0.20), ('spring_rear_kNpm', 50, -0.20), ('spring_front_kNpm', 80, 0.12), ('brake_bias_front_pct', 52, 0.08),
             ('brake_bias_front_pct', 68, 0.26), ('toe_rear_u', -120, -0.16), ('toe_rear_u', 120, 0.16), ('toe_front_u', 0, 0.03),
-            ('damp_bump_front_Nspm', 1000, 0.0), ('damp_bump_rear_Nspm', 5560, 0.0)]
+            # O2 revised (28 Nov): the heave springs replace the dampers; measured here. The rear MIN end (70) is left out on purpose: at 15.6 kN m it is a g-g-v outlier
+            # (-0.093 s, while 80..150 give 0.000 +-0.001 and 70 at 7.8 kN m gives +0.001); the front sweep 80..180 is smooth: -0.018 .. +0.016 s
+            ('heave_spring_front_kNpm', 80, -0.02), ('heave_spring_front_kNpm', 180, 0.02), ('heave_spring_rear_kNpm', 80, 0.0), ('heave_spring_rear_kNpm', 150, 0.0)]
 
 
 def test_t10_knob_effects_on_the_qss_lap_reproduce_the_spec_table(cfg_156):

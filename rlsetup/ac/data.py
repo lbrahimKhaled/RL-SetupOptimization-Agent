@@ -111,7 +111,10 @@ CALIBRATION_STATUS = {
                          'W1: map to PVY3 / PVY4 at OCD\'s tyre and load, or report camber as qualitative'),
     'wing_angle_offset_deg': ('0', 'WING_n = absolute degrees (code-backed); the front-wing CL table peaks at 24 deg and ends at 25 (held beyond), so 25..30 is a plateau',
                               'code-backed', 'one front wing 14 / 24 / 30 speed run (lift telemetry)'),
-    'UI step grids': ('camber 0.1 deg (47 / 26 levels), toe / springs / ARBs / dampers by STEP from MIN, rods 10 units (1 mm), wings 1 deg',
+    'heave springs': ('K_h(OCD) = 2 x SPRING_RATE_H? x 1000 N/m; the per-hub rate also enters the packer gap', 'accar.to_ocd (REPORT.md): AC applies the heave force to each hub, '
+                      'OCD half the axle force on each (checked against the ocd patch: heave_force = 0.5 c_heave x mean axle travel); progressive rate and heave packer not modelled',
+                      'taken from accar, unverified in game', 'static ride height / pitch against SPRING_RATE_HF / HR in telemetry'),
+    'UI step grids': ('camber 0.1 deg (47 / 26 levels), toe / springs incl. heave / ARBs by STEP from MIN, rods 10 units (1 mm), wings 1 deg',
                       'setup.ini + rustyAC setup.rs; saved VALUE = index from MIN for SHOW_CLICKS=2 items, else the item value', 'code-backed',
                       'click size of the on-screen slider for SHOW_CLICKS=0 items (STEP or one unit)'),
     'differential': ('KNOWN REPLICA GAP: the replica keeps drivetrain.ini 0.15 / 0.30 / 150', 'SF70H has no DIFF items; its lock is ctrl_single_lock.ini: preload '

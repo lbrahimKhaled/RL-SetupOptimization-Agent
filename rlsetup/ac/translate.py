@@ -6,13 +6,16 @@ translation, so the AC values win and no placeholder of ocd_lap's translator lea
 
 Conversions (units in knobs.py), per knob:
   springs           K_w = kN/m * 1e3 (AC wheel rate = OCD wheel rate); packer gap = PACKER_RANGE - sprung corner load / (K_w + K_heave) (Jad's expression)
+  heave springs     K_h = 2 x kN/m x 1e3 (AC applies the heave force to each hub, OCD half the axle force on each: accar.to_ocd's x2); the per-hub rate
+                    (kN/m x 1e3, no x2) is the K_heave of the packer-gap expression, so a heave knob moves the packer gap of its axle too
   bars              c_ar = 2 k (AC's bar acts on each hub with k, OCD's with c/2 on the pair)
   rods              h = h_ref + rho (rod - rod_ref) 1e-4 m, static_ride_height = -h (OCD's sign); CoG height follows with ocd_lap's rule
   wings             AC angle = value + offset; the 21 aero keys come from the R4 fit (aero.py) at the setup's wings and static heights
   brake bias        no OCD key: the shim Setup carries it (OCDBackend.wheel_brake_torques)
   camber            radians(units / 10 + zero offset), item unit 0.1 deg, negative = top inward
   toe               radians(sign x units x deg_per_unit) per wheel, positive = toe-out in OCD (AcCarConfig: scale and rear sign are TODO parameters)
-  dampers           N s/m as in suspensions.ini; heave dampers x2 (AC applies the force to each hub, OCD half the axle force)
+  dampers           not knobs (O2 revised): the replica's file values stay fixed; `damper_keys` maps one damper item to its OCD keys for experiments
+                    (N s/m as in suspensions.ini; heave dampers x2) and tests
 """
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -20,7 +23,7 @@ import math
 
 from .aero import COEFF_TERMS, get_model, ocd_lift_unclamped
 from .data import AcCarConfig, load_replica, P
-from .knobs import ACSetup, DAMPER_ITEMS, DAMPER_KNOBS, KNOBS
+from .knobs import ACSetup
 
 S = P + 'suspension.'
 A = P + 'aerodynamics.'
@@ -54,12 +57,11 @@ def _owned_keys():
     keys |= {S + f'antirollbar_virtual_spring_stiffness_Npm.{a}' for a in ('front', 'rear')}
     keys |= {S + f'packer.gap_m.{a}' for a in ('front', 'rear')}
     keys |= {S + f'camber_out_rad.{w}' for w in WHEELS} | {S + f'toe_out_rad.{w}' for w in WHEELS}
-    for name in DAMPER_KNOBS:
-        keys |= set(damper_keys(name, 0.))
+    keys |= {S + f'heave.spring_stiffness_Npm.{a}' for a in ('front', 'rear')}
     return frozenset(keys)
 
 
-OWNED_KEYS = _owned_keys()      # the OCD keys the 15 knobs own (36 -> 38 + dampers; test: ac_overrides produces exactly these)
+OWNED_KEYS = _owned_keys()      # the OCD keys the 15 knobs own (40; test: ac_overrides produces exactly these)
 
 
 @dataclass
@@ -67,7 +69,7 @@ class AcCarModel:
     """The replica of the AC car, split into the keys the knobs own and the ones that stay fixed, with the car constants of the translator."""
     replica: dict
     sha256: str
-    fixed_ocd: dict = field(init=False)      # replica keys the knobs do not own (181 + the two locks)
+    fixed_ocd: dict = field(init=False)      # replica keys the knobs do not own (181: dampers and the two LSD locks among them)
     default_ocd: dict = field(init=False)    # the replica's own OCD dict (fixed + the default setup's owned values)
     constants: dict = field(init=False)      # replica['ac_knobs']
     geometry: object = field(init=False)     # ocd_lap CarGeometry of the replica
@@ -121,13 +123,14 @@ def toe_rad(setup, car, cfg):
             math.radians(cfg.toe_sign_rear * setup.toe_rear_u * cfg.toe_deg_per_unit_rear))
 
 
-def packer_gap(car, axle, k_corner_Npm):
-    """Packer gap [m] = PACKER_RANGE - static compression of the corner and heave spring in parallel (accar.to_ocd's expression, verbatim)."""
+def packer_gap(car, axle, k_corner_Npm, k_heave_Npm):
+    """Packer gap [m] = PACKER_RANGE - static compression of the corner and heave spring in parallel (accar.to_ocd's expression, verbatim).
+    `k_heave_Npm` is the heave spring per hub, AC's own number (SPRING_RATE_H? x 1e3), not the OCD key (x2)."""
     c = car.constants
     mass = car.replica['ocd'][P + 'mass_vehicle_kg']
     front_share = c['cg_location']
     sprung = (mass * (front_share if axle == 'front' else 1 - front_share)) / 2 - c['hub_mass_kg'][axle]
-    static = sprung * G / (k_corner_Npm + c['heave_spring_corner_Npm'][axle])
+    static = sprung * G / (k_corner_Npm + k_heave_Npm)
     return max(0.0, c['packer_range_m'][axle] - static)
 
 
@@ -161,9 +164,11 @@ def _ac_overrides(setup, car, cfg):
     k = car.constants
     out = {}
     kw = {'front': setup.spring_front_kNpm * 1e3, 'rear': setup.spring_rear_kNpm * 1e3}
+    kh = {'front': setup.heave_spring_front_kNpm * 1e3, 'rear': setup.heave_spring_rear_kNpm * 1e3}       # per hub, AC's number
     for axle in ('front', 'rear'):
         out[S + f'vehicle_spring_stiffness_Npm.{axle}'] = kw[axle]
-        out[S + f'packer.gap_m.{axle}'] = packer_gap(car, axle, kw[axle])
+        out[S + f'heave.spring_stiffness_Npm.{axle}'] = 2 * kh[axle]
+        out[S + f'packer.gap_m.{axle}'] = packer_gap(car, axle, kw[axle], kh[axle])
     out[S + 'antirollbar_virtual_spring_stiffness_Npm.front'] = 2 * setup.arb_front_Npm
     out[S + 'antirollbar_virtual_spring_stiffness_Npm.rear'] = 2 * setup.arb_rear_Npm
     # ride heights, static_ride_height = -h (OCD's sign), CoG height with ocd_lap's rule (aero_map.py) at AC's reference heights
@@ -185,8 +190,6 @@ def _ac_overrides(setup, car, cfg):
     toe_f, toe_r = toe_rad(setup, car, cfg)
     for w in WHEELS:
         out[S + f'toe_out_rad.{w}'] = toe_f if w.startswith('front') else toe_r
-    for name in DAMPER_KNOBS:
-        out.update(damper_keys(name, getattr(setup, name)))
     assert set(out) == OWNED_KEYS, sorted(set(out) ^ OWNED_KEYS)
     return out, aero_warnings(fit['coefficients'], h_f, h_r, cfg)
 
@@ -205,12 +208,14 @@ def derived(setup, car=None, cfg=None, aero=True):
     g = car.geometry
     kw = {'front': setup.spring_front_kNpm * 1e3, 'rear': setup.spring_rear_kNpm * 1e3}
     t = {'front': g.track_front_m, 'rear': g.track_rear_m}
+    kh = {'front': setup.heave_spring_front_kNpm * 1e3, 'rear': setup.heave_spring_rear_kNpm * 1e3}
     kb = {'front': setup.arb_front_Npm * t['front'] ** 2, 'rear': setup.arb_rear_Npm * t['rear'] ** 2}      # bar roll rate k t^2
     kspring = {a: .5 * kw[a] * t[a] ** 2 for a in kw}
     k_phi = kb['front'] + kb['rear'] + kspring['front'] + kspring['rear']
     h_f, h_r = ride_heights(setup, car, cfg)
     tf, tr = toe_rad(setup, car, cfg)
-    out = {'wheel_rate_Npm': kw, 'ride_freq_hz': {a: math.sqrt(kw[a] / car.masses[i]) / (2 * math.pi) for i, a in enumerate(('front', 'rear'))},
+    out = {'wheel_rate_Npm': kw, 'heave_rate_per_hub_Npm': kh, 'axle_heave_rate_Npm': {a: kw[a] + kh[a] for a in kw},      # heave motion: corner + heave per hub
+           'ride_freq_hz': {a: math.sqrt(kw[a] / car.masses[i]) / (2 * math.pi) for i, a in enumerate(('front', 'rear'))},
            'bar_roll_rate_Nm_per_rad': kb, 'K_phi_Nm_per_rad': k_phi, 'chi_front_share': (kb['front'] + kspring['front']) / k_phi,
            'ride_height_m': {'front': h_f, 'rear': h_r}, 'rake_m': h_r - h_f,
            'camber_deg': {'front': setup.camber_front_u / 10., 'rear': setup.camber_rear_u / 10.},

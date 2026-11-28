@@ -1,0 +1,15 @@
+default    HF   120 HR   120  gate PASS (front +2.21 mm, rear +52.68 mm)  QSS 85.787 s  driven lap2 109.020 s  fz_cv 0.3746  rh_std 8.635 mm  rh_min f/r 10.59/63.80 mm  pitch_std 0.0426  roll_std 0.3266  [6 s]
+front MIN  HF    80 HR   120  gate PASS (front +0.23 mm, rear +52.76 mm)  QSS 85.769 s  driven lap2 109.020 s  fz_cv 0.3725  rh_std 9.618 mm  rh_min f/r 5.50/64.01 mm  pitch_std 0.0723  roll_std 0.3265  [11 s]
+front MAX  HF   180 HR   120  gate PASS (front +8.39 mm, rear +52.24 mm)  QSS 85.803 s  driven lap2 109.020 s  fz_cv 0.3745  rh_std 7.740 mm  rh_min f/r 16.41/63.44 mm  pitch_std 0.0279  roll_std 0.3266  [17 s]
+rear MIN   HF   120 HR    70  gate PASS (front +1.98 mm, rear +44.45 mm)  QSS 85.788 s  driven lap2 109.021 s  fz_cv 0.3758  rh_std 10.074 mm  rh_min f/r 10.41/54.17 mm  pitch_std 0.0336  roll_std 0.3266  [22 s]
+rear MAX   HF   120 HR   150  gate PASS (front +2.50 mm, rear +57.01 mm)  QSS 85.786 s  driven lap2 109.020 s  fz_cv 0.3740  rh_std 8.158 mm  rh_min f/r 10.74/66.95 mm  pitch_std 0.0544  roll_std 0.3266  [28 s]
+both MIN   HF    80 HR    70  gate FAIL (front -0.06 mm, rear +44.56 mm)  QSS 85.769 s  driven lap2 109.020 s  fz_cv 0.3743  rh_std 11.069 mm  rh_min f/r 5.07/54.68 mm  pitch_std 0.0379  roll_std 0.3264  [33 s]
+both MAX   HF   180 HR   150  gate PASS (front +8.44 mm, rear +56.75 mm)  QSS 85.802 s  driven lap2 109.020 s  fz_cv 0.3741  rh_std 7.266 mm  rh_min f/r 16.47/66.67 mm  pitch_std 0.0313  roll_std 0.3266  [38 s]
+
+change vs default (QSS s / driven lap 2 s):
+  front MIN  QSS -0.018   driven +0.000
+  front MAX  QSS +0.016   driven +0.000
+  rear MIN   QSS +0.001   driven +0.002
+  rear MAX   QSS -0.001   driven -0.000
+  both MIN   QSS -0.019   driven +0.000
+  both MAX   QSS +0.014   driven +0.000

@@ -1,5 +1,9 @@
 """Which two AC damper items replace the two LSD locks as knobs 13-14? (docs/specs/AC_CAR_knobs.md O2, Ibrahim 28 Nov: "pick the two dampers with the largest QSS / driven effect")
 
+RESULT (docs/results/ac_dampers/): <= 0.004 s of lap time over the whole damper range, so Ibrahim revised O2 the same day: knobs 13-14 are the heave springs
+(scripts/ac_heave_study.py) and the dampers are fixed replica values. This script is kept as the record of that study; the damper items it moves are applied
+through `extra_overrides` (the knobs no longer own them), the default being the file value (DAMPER_ITEMS).
+
 Candidates: every damper item of the AC `setup.ini` (4 per axle: bump, fast bump, rebound, fast rebound; plus the heave dampers HF / HR, 4 each) = 16
 items, left = right. Each is moved from the AC default to its setup.ini MIN and to its MAX with all other knobs at the AC default (snapped), on the AC
 car in the driving env (R4 aero, brake torque 7.8 kN m).
@@ -29,7 +33,7 @@ from rlsetup.driving import qss_profile, setups                                 
 from rlsetup.driving.demo_driver import DemoPolicy                                 # noqa: E402
 from rlsetup.driving.env import DrivingEnv                                         # noqa: E402
 from rlsetup.ac.env import ac_env_config                                           # noqa: E402
-from rlsetup.ac.knobs import DAMPER_ITEMS, KNOB                                     # noqa: E402
+from rlsetup.ac.knobs import DAMPER_ITEMS                                           # noqa: E402
 from rlsetup.ac.translate import damper_keys                                       # noqa: E402
 
 WHEELS = ('FL', 'FR', 'RL', 'RR')
@@ -49,10 +53,11 @@ def highpass(a):
     return out
 
 
-def flying_lap(env, f, extra):
-    """Deterministic 2-lap flying run at fraction f; returns metrics of lap 2."""
+def flying_lap(env, f, extra, setup=None):
+    """Deterministic 2-lap flying run at fraction f; returns metrics of lap 2. `setup`: an ACSetup for this run (None = the env's default); the target
+    speed is f x the env's QSS profile either way."""
     env.backend.extra_overrides = dict(extra)
-    _, _ = env.reset(options={'evaluation': True})
+    _, _ = env.reset(options={'evaluation': True} if setup is None else {'evaluation': True, 'setup': setup})
     pol = DemoPolicy(env, f)
     pol.reset()
     rows, max_e = [], 0.
@@ -73,6 +78,9 @@ def flying_lap(env, f, extra):
         hf = highpass(a)
         out.update(lap2_s=laps[1], fz_cv=float(np.mean(fz.std(0) / fz.mean(0))), rh_std_mm=float(1e3 * (a[:, 4].std() + a[:, 5].std()) / 2),
                    pitch_std_deg=float(np.degrees(a[:, 6].std())), roll_std_deg=float(np.degrees(a[:, 7].std())), n=len(a),
+                   # dynamic ride heights over lap 2 [mm] (the ground-contact gate looks at the 90 m/s hold; here the lap)
+                   rh_front_min_mm=float(1e3 * a[:, 4].min()), rh_rear_min_mm=float(1e3 * a[:, 5].min()),
+                   rh_front_mean_mm=float(1e3 * a[:, 4].mean()), rh_rear_mean_mm=float(1e3 * a[:, 5].mean()),
                    # transient part (above ~2 Hz): what dampers act on
                    fz_hf_cv=float(np.mean(hf[:, :4].std(0) / fz.mean(0))), rh_hf_std_mm=float(1e3 * (hf[:, 4].std() + hf[:, 5].std()) / 2),
                    pitch_hf_std_deg=float(np.degrees(hf[:, 6].std())), roll_hf_std_deg=float(np.degrees(hf[:, 7].std())))
@@ -149,7 +157,7 @@ def main(argv=None):
     nf = []
     for sgn in (+1, -1):
         name = 'damp_bump_front_Nspm'
-        nf.append(flying_lap(env, a.f, damper_keys(name, KNOB[name].default * (1 + sgn * 1e-3))))
+        nf.append(flying_lap(env, a.f, damper_keys(name, DAMPER_ITEMS[name][4] * (1 + sgn * 1e-3))))
     res['noise_floor'] = nf
     for name in names:
         item, lo, hi, step, default = DAMPER_ITEMS[name]

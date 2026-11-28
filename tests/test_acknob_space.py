@@ -6,7 +6,7 @@ import pytest
 
 from ac_helpers import needs_ac, f1modell, setup_ini_range
 from rlsetup.ac import knobs
-from rlsetup.ac.knobs import ACSetup, KNOBS, KNOB, DAMPER_ITEMS, DAMPER_KNOBS
+from rlsetup.ac.knobs import ACSetup, KNOBS, KNOB, DAMPER_ITEMS
 from rlsetup.ac.data import corner_sprung_mass_kg
 
 pytestmark = needs_ac
@@ -24,7 +24,8 @@ def test_fifteen_slots_in_spec_order():
     assert [k.name for k in KNOBS][:13] == ['ride_freq_front_hz', 'ride_freq_rear_hz', 'arb_front_Npm', 'arb_rear_Npm', 'ride_height_front_m',
                                             'ride_height_rear_m', 'front_wing_deg', 'rear_wing_deg', 'brake_bias_front', 'camber_front_deg',
                                             'camber_rear_deg', 'toe_front_deg', 'toe_rear_deg']
-    assert [k.name for k in KNOBS][13:] == list(DAMPER_KNOBS)
+    assert [k.name for k in KNOBS][13:] == ['heave_spring_front_kNpm', 'heave_spring_rear_kNpm']              # O2 revised: the heave springs, not dampers
+    assert [k.item for k in KNOBS][13:] == ['SPRING_RATE_HF', 'SPRING_RATE_HR'] and not any('damp' in k.name for k in KNOBS)
     assert [f.name for f in dataclasses.fields(ACSetup)] == [k.field for k in KNOBS]
     assert ACSetup.KNOBS is KNOBS
 
@@ -33,6 +34,7 @@ def test_default_normalised_values_match_the_spec_table():
     p = ACSetup().to_normalized()
     assert p.shape == (15,)
     assert np.allclose(p[:13], SPEC_NORMALISED_DEFAULT, atol=0.006)
+    assert np.allclose(p[13:], [2 * (120 - 80) / (180 - 80) - 1, 2 * (120 - 70) / (150 - 70) - 1])      # heave springs: linear in N/mm, defaults 120 / 120
     assert np.all(np.abs(p) <= 1.0 + 1e-12)
 
 
@@ -54,11 +56,8 @@ def test_defaults_match_the_ac_files():
     assert s.toe_front_u * 1e-5 == pytest.approx(float(susp['FRONT']['TOE_OUT'])) and s.toe_rear_u * 1e-5 == pytest.approx(float(susp['REAR']['TOE_OUT']))
     aero = f1modell('aero.ini')
     assert (s.wing_front_deg, s.wing_rear_deg) == (float(aero['WING_1']['ANGLE']), float(aero['WING_3']['ANGLE']))
-    for name in DAMPER_KNOBS:        # the picked dampers' default: the file value, or its nearest slider position where the file value lies between two
-        item, lo, hi, step, file_value = DAMPER_ITEMS[name]
-        assert KNOB[name].default == lo + round((file_value - lo) / step) * step and abs(KNOB[name].default - file_value) <= step / 2
-    assert KNOB['damp_bump_rear_Nspm'].default == DAMPER_ITEMS['damp_bump_rear_Nspm'][4] == 4990.      # on a slider position already
-    assert KNOB['damp_bump_front_Nspm'].default == 3470. and DAMPER_ITEMS['damp_bump_front_Nspm'][4] == 3500.
+    assert s.heave_spring_front_kNpm * 1e3 == float(susp['HEAVE_FRONT']['SPRING_RATE']) and s.heave_spring_rear_kNpm * 1e3 == float(susp['HEAVE_REAR']['SPRING_RATE'])
+    assert (s.heave_spring_front_kNpm, s.heave_spring_rear_kNpm) == (120., 120.)                        # both defaults are slider positions (80 + 4 x 10, 70 + 5 x 10)
 
 
 def test_every_damper_item_matches_setup_ini_and_suspensions_ini():
@@ -83,6 +82,29 @@ def test_box_is_inside_setup_ini_and_ends_on_the_grid():
         for v in (k.low, k.high, k.default):
             assert (v - k.ac_min) % k.step == 0, (k.name, v)
     assert KNOB['arb_rear_Npm'].high == 29000.                                                      # 30000 is not a grid point of MIN 5000 / STEP 2000
+
+
+def test_heave_spring_knobs_follow_setup_ini():
+    """O2 revised (28 Nov): slots 13 / 14 are SPRING_RATE_HF 80-180 and SPRING_RATE_HR 70-150 N/mm, STEP 10, saved VALUE = index from MIN; linear in N/mm; the box is the
+    whole AC range; grid snapping rounds to the 10 N/mm slider (ties up)."""
+    kf, kr = KNOB['heave_spring_front_kNpm'], KNOB['heave_spring_rear_kNpm']
+    assert [(k.ac_min, k.ac_max, k.step, k.low, k.high, k.default, k.kind, k.show_clicks, k.unit) for k in (kf, kr)] == \
+        [(80., 180., 10., 80., 180., 120., 'linear', 2, 'N/mm'), (70., 150., 10., 70., 150., 120., 'linear', 2, 'N/mm')]
+    assert setup_ini_range('SPRING_RATE_HF') == (80., 180., 10.) and setup_ini_range('SPRING_RATE_HR') == (70., 150., 10.)
+    lo, hi = ACSetup.norm_bounds()
+    assert (lo[13], hi[13], lo[14], hi[14]) == (80., 180., 70., 150.)                                  # no Hz transform
+    s = ACSetup(heave_spring_front_kNpm=134., heave_spring_rear_kNpm=145.).snapped()
+    assert (s.heave_spring_front_kNpm, s.heave_spring_rear_kNpm) == (130., 150.)                        # 145 is a tie between 140 and 150: up
+    a = ACSetup.from_normalized(np.r_[np.zeros(13), -1., 1.])
+    assert (a.heave_spring_front_kNpm, a.heave_spring_rear_kNpm) == (80., 150.)
+    z = ACSetup.from_normalized(np.zeros(15))
+    assert (z.heave_spring_front_kNpm, z.heave_spring_rear_kNpm) == (130., 110.)                        # box centres 130 / 110
+    v = ACSetup(heave_spring_front_kNpm=80., heave_spring_rear_kNpm=150.).saved_values()
+    assert (v['SPRING_RATE_HF'], v['SPRING_RATE_HR']) == (0, 8)
+    with pytest.raises(ValueError):
+        ACSetup(heave_spring_front_kNpm=190.)
+    with pytest.raises(ValueError):
+        ACSetup(heave_spring_rear_kNpm=60.)
 
 
 def test_camber_grid_is_a_tenth_of_a_degree():
@@ -175,18 +197,18 @@ def test_saved_values_follow_the_clicks_mode():
     for k in KNOBS:                                   # the mode table in knobs.py is the file's
         assert int(ini[k.item.split('/')[0]]['SHOW_CLICKS']) == k.show_clicks, k.name
     d = ACSetup().saved_values()
-    assert d['DAMP_BUMP_LR'] == 21 and d['DAMP_BUMP_RR'] == 21                       # the AC default rear bump damper, index in the saved SF70H file
+    assert d['SPRING_RATE_HF'] == 4 and d['SPRING_RATE_HR'] == 5                     # heave springs 120 / 120: the indices of the saved SF70H file (research §2.1)
     assert d['SPRING_RATE_LF'] == 0 and d['SPRING_RATE_RF'] == 0 and d['SPRING_RATE_LR'] == 3 and d['ARB_FRONT'] == 17 and d['ARB_REAR'] == 5
     assert d['ROD_LENGTH_LF'] == 250 and d['ROD_LENGTH_LR'] == 0 and d['WING_1'] == d['WING_2'] == 14 and d['WING_3'] == 16 and d['FRONT_BIAS'] == 54
-    assert d['TOE_OUT_LF'] == 50 and d['TOE_OUT_LR'] == 126 and d['CAMBER_LF'] == 0 and d['DAMP_BUMP_LF'] == 13       # index 13 = 3470
+    assert d['TOE_OUT_LF'] == 50 and d['TOE_OUT_LR'] == 126 and d['CAMBER_LF'] == 0
     x = ACSetup(rod_front_u=130., brake_bias_front_pct=58., wing_front_deg=17., camber_front_u=-30.).saved_values()
     assert x['ROD_LENGTH_LF'] == x['ROD_LENGTH_RF'] == 130 and x['FRONT_BIAS'] == 58 and x['WING_1'] == x['WING_2'] == 17 and x['CAMBER_LF'] == x['CAMBER_RF'] == -30
     assert set(d) == {'SPRING_RATE_LF', 'SPRING_RATE_RF', 'SPRING_RATE_LR', 'SPRING_RATE_RR', 'ARB_FRONT', 'ARB_REAR', 'ROD_LENGTH_LF', 'ROD_LENGTH_RF', 'ROD_LENGTH_LR',
                       'ROD_LENGTH_RR', 'WING_1', 'WING_2', 'WING_3', 'FRONT_BIAS', 'CAMBER_LF', 'CAMBER_RF', 'CAMBER_LR', 'CAMBER_RR', 'TOE_OUT_LF', 'TOE_OUT_RF',
-                      'TOE_OUT_LR', 'TOE_OUT_RR', 'DAMP_BUMP_LF', 'DAMP_BUMP_RF', 'DAMP_BUMP_LR', 'DAMP_BUMP_RR'}
+                      'TOE_OUT_LR', 'TOE_OUT_RR', 'SPRING_RATE_HF', 'SPRING_RATE_HR'}
     assert all(sec in ini for sec in d)                                              # every written section exists in setup.ini
     text = ACSetup().to_setup_ini_text()
-    assert '[DAMP_BUMP_LR]\nVALUE=21\n' in text and text.count('[') == 26
+    assert '[SPRING_RATE_HR]\nVALUE=5\n' in text and '[SPRING_RATE_HF]\nVALUE=4\n' in text and text.count('[') == 24 and 'DAMP' not in text
 
 
 def test_derived_quantities():
@@ -195,6 +217,7 @@ def test_derived_quantities():
     assert d['rake_m'] == pytest.approx(0.045) and d['ride_height_m'] == {'front': 0.045, 'rear': 0.09}
     assert d['toe_per_wheel_deg']['front'] == pytest.approx(50 * 0.0067) and d['toe_per_wheel_deg']['rear'] == pytest.approx(-6 * 0.0042)     # rear: positive item = toe-in (TODO sign)
     assert d['ride_freq_hz']['front'] == pytest.approx(2.554, abs=1e-3)
+    assert d['heave_rate_per_hub_Npm'] == {'front': 120000., 'rear': 120000.} and d['axle_heave_rate_Npm'] == {'front': 160000., 'rear': 150000.}
     bounds = {k.name: (ACSetup(**{k.field: k.low}).derived(aero=False), ACSetup(**{k.field: k.high}).derived(aero=False)) for k in KNOBS[2:4]}
     assert bounds['arb_front_Npm'][0]['bar_roll_rate_Nm_per_rad']['front'] == pytest.approx(30000 * 1.66 ** 2)      # K_b = k t^2 = 82.7 kN m/rad
     assert bounds['arb_rear_Npm'][1]['bar_roll_rate_Nm_per_rad']['rear'] == pytest.approx(29000 * 1.55 ** 2)

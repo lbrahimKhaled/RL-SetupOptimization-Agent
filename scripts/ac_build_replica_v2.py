@@ -7,6 +7,8 @@ Steps (docs/specs/AC_CAR_knobs.md §3 item 10):
   1. build_replica(AcCar(F1MODELL))              the 217 OCD keys of runs/ac_car_check/replica_f1modell.json
   2. add `ac_knobs`                              the car constants the translator needs, read from the same files
   3. ac_overrides(ACSetup()) through rlsetup.ac  regenerate the 21 aero keys with R4, add the 4 toe keys, set the default owned keys
+     (the heave spring keys and the packer gaps are owned by the knobs: 2 x SPRING_RATE_H? of the default, which equals Jad's value; the dampers are not
+     knobs and keep Jad's file values)
 The output is written with sorted keys and its sha256 printed; running it twice gives byte-identical files.
 Needs the ocd_lap with the AC CarSpec fields (PYTHONPATH=.../ocd_first_lap-f1) only for CarGeometry; no simulation runs.
 """
@@ -52,7 +54,6 @@ def ac_knobs_section(car, ident, folder):
         'cg_location': num(susp['BASIC']['CG_LOCATION']),                       # share of the weight on the front axle (packer-gap expression)
         'hub_mass_kg': {'front': num(susp['FRONT']['HUB_MASS']), 'rear': num(susp['REAR']['HUB_MASS'])},
         'packer_range_m': {'front': num(susp['FRONT']['PACKER_RANGE']), 'rear': num(susp['REAR']['PACKER_RANGE'])},
-        'heave_spring_corner_Npm': {'front': num(susp['HEAVE_FRONT']['SPRING_RATE']), 'rear': num(susp['HEAVE_REAR']['SPRING_RATE'])},
         # |WBTYRE_STEER.z - mid(WBTYRE_TOP.z, WBTYRE_BOTTOM.z)|: the spec's simple arm formula atan(1e-5 / arm) = 0.0070 / 0.0049 deg per toe unit. Kept for the record;
         # the translator uses AcCarConfig.toe_deg_per_unit_* (kingpin-axis value 0.0067 / 0.0042, docs/research/AC_setup_units.md §2.5)
         'toe_arm_m': {'front': steering_arm('FRONT'), 'rear': steering_arm('REAR')},

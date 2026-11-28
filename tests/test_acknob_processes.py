@@ -1,13 +1,16 @@
 """T8: the AC car in spawn and forkserver children (docs/specs/AC_CAR_knobs.md): the registry works, make_backend returns the AC backend, and the
 rollout hash is identical in process and across processes for the default and one non-default setup."""
 import multiprocessing as mp
+import os
+import subprocess
+import sys
 import pytest
 
 from ac_helpers import needs_ac, rollout_hash, child_rollouts
 
 pytestmark = needs_ac
 
-SETUPS = [{}, {'wing_front_deg': 8., 'spring_front_kNpm': 60., 'rod_front_u': 300., 'camber_front_u': -25., 'toe_rear_u': -50., 'damp_bump_front_Nspm': 2000.}]
+SETUPS = [{}, {'wing_front_deg': 8., 'spring_front_kNpm': 60., 'rod_front_u': 300., 'camber_front_u': -25., 'toe_rear_u': -50., 'heave_spring_front_kNpm': 160., 'heave_spring_rear_kNpm': 90.}]
 
 
 @pytest.fixture(scope='module')
@@ -37,3 +40,13 @@ def test_t8_child_process_gives_the_same_hashes(method, in_process):
             p.kill()
     assert p.exitcode == 0
     assert got == in_process
+
+
+def test_first_register_in_a_fresh_process_keeps_its_own_config():
+    """Regression: register(cfg) imports rlsetup.driving (corner-profile dispatch), whose __init__ registers the DEFAULT config on its first import in a process;
+    that used to replace the cfg of a first explicit register() (a brake-torque 15 600 config silently ran at 7 800)."""
+    code = ("from rlsetup import ac; from rlsetup.ac.data import AcCarConfig; ac.register(AcCarConfig(brake_torque_total_Nm=15600.), strict=True); "
+            "from rlsetup.ac import car; print(car.active_config().brake_torque_total_Nm, car.spec().brake_torque_Nm)")
+    r = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=120, env={**os.environ, 'PYTHONPATH': os.pathsep.join(p for p in sys.path if p)})
+    assert r.returncode == 0, r.stderr[-800:]
+    assert r.stdout.split()[-2:] == ['15600.0', '15600.0'], r.stdout + r.stderr[-400:]

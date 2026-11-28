@@ -65,10 +65,12 @@ def register(cfg=None, *, strict=False):
         model = load_car()
         from ocd_lap import cars
         spec = build_spec(model, cfg)
+        # The dispatch imports rlsetup.driving, whose __init__ calls register() with the default config when it is imported for the first time in this process:
+        # do that first, so the state set below is the one of THIS call (otherwise a first register(cfg) was silently replaced by the defaults).
+        _dispatch_corner_profile()
         cars.CARS[CAR_NAME] = spec
         _STATE.update(cfg=cfg, spec=spec)
         REGISTER_STATUS.update(registered=True, reason='ok')
-        _dispatch_corner_profile()
         return spec
     except (sources.AcUnavailable, FileNotFoundError, ImportError) as e:
         REGISTER_STATUS.update(registered=False, reason=str(e))

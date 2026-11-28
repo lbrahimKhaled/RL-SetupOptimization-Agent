@@ -5,12 +5,14 @@ N s/m), so a chosen setup can be typed into the game (docs/research/AC_setup_uni
 MIN/MAX, narrowed only where the spec says so (rear ARB top, camber above 0 deg). The vector is linear in AC units, except the two springs, which are
 linear in ride frequency Hz = sqrt(K / m_corner) / 2 pi (the thesis unit; K_w = m (2 pi f)^2).
 
-Slot order of the sf70h_f1 knob list is kept (A3 code indexes by slot); slots 2-3 and 5-7 are on AC's own axes (O1) and slots 13-14 are two damper
-items of `setup.ini` (O2, replacing the two LSD locks; SF70H has no differential item, its lock is ctrl_single_lock.ini).
+Slot order of the sf70h_f1 knob list is kept (A3 code indexes by slot); slots 2-3 and 5-7 are on AC's own axes (O1) and slots 13-14 are the heave
+springs front / rear, SPRING_RATE_HF / SPRING_RATE_HR of `setup.ini` (O2 revised, 28 Nov: they replace the two LSD locks; the dampers measured <= 0.004 s of
+lap time and went back to fixed car data; SF70H has no differential item, its lock is ctrl_single_lock.ini). The heave knobs are linear in N/mm (the AC unit
+and slider grid; the corner springs are linear in Hz).
 
 Snapping (O3): `snapped()` rounds every knob onto its slider grid MIN + k STEP, computed in AC units so grid values are exact floats. The CAMBER item
 counts in 0.1 deg (MIN / MAX in the ini are degrees, divided by the label multiplier 0.1; STEP 1 = 0.1 deg): 47 front / 26 rear levels, 37 / 26 in the
-narrowed box. Saved setups store the spinner INDEX from MIN for `SHOW_CLICKS=2` items (springs, ARBs, toe, dampers) and the item value for
+narrowed box. Saved setups store the spinner INDEX from MIN for `SHOW_CLICKS=2` items (springs incl. heave, ARBs, toe) and the item value for
 `SHOW_CLICKS=0` items (rods, wings, camber in 0.1 deg, bias): `saved_values()`.
 
 Sign conventions: camber negative = top inward; toe positive = toe-out in OCD (the AC sign of the rear toe item is a TODO parameter, AcCarConfig);
@@ -58,8 +60,10 @@ class ACKnob:
         return self.step is not None
 
 
-# --- the damper items of setup.ini (per axle, left = right): every candidate of the O2 study ---------------------------------
+# --- the damper items of setup.ini (per axle, left = right): the candidates of the O2 study (scripts/ac_damper_study.py) --------------------
 # name -> (item, MIN, MAX, STEP, file default). Heave dampers are per axle already. Units N s/m (default inside the range).
+# The dampers are NOT knobs (O2 revised, 28 Nov: <= 0.004 s of lap time over the whole range, docs/results/ac_dampers/): the replica keeps the file values.
+# This table stays as the data of the study, the extra-override experiments and the tests of setup.ini consistency.
 DAMPER_ITEMS = {
     'damp_bump_front_Nspm':          ('DAMP_BUMP_LF/RF',          1000., 5560., 190., 3500.),
     'damp_fast_bump_front_Nspm':     ('DAMP_FAST_BUMP_LF/RF',      500., 3380., 120., 1100.),
@@ -78,18 +82,6 @@ DAMPER_ITEMS = {
     'heave_damp_rebound_rear_Nspm':       ('DAMP_REBOUND_HR',     2000., 6560., 190., 6420.),
     'heave_damp_fast_rebound_rear_Nspm':  ('DAMP_FAST_REBOUND_HR', 500., 3380., 120., 2540.),
 }
-# The two damper knobs (slots 13, 14), chosen with scripts/ac_damper_study.py (docs/results/ac_dampers/, docs/handoff/AC_CAR_knobs_coder.md §Dampers):
-# the slow bump damper of each axle, the two items with the largest effect on the driven lap that are not the same lever. The fast bump / fast
-# rebound items have exactly no effect in OCD on a smooth road (damper speeds stay below the knee), the rebound items about a third of the bump ones.
-DAMPER_KNOBS = ('damp_bump_front_Nspm', 'damp_bump_rear_Nspm')
-
-
-def damper_knob(name):
-    item, lo, hi, step, file_default = DAMPER_ITEMS[name]
-    axle = 'front' if name.endswith('front_Nspm') else 'rear'
-    default = lo + math.floor((file_default - lo) / step + .5) * step            # the nearest slider position (the file value may lie between two)
-    note = 'AC damper (replaces an LSD lock, O2)' + ('' if default == file_default else f'; file default {file_default:g} is not a slider position, nearest {default:g}')
-    return ACKnob(name, name, 'N s/m', 'N s/m', item, lo, hi, step, lo, hi, default, 'linear', axle, note, show_clicks=2)
 
 
 KNOBS = (
@@ -121,8 +113,11 @@ KNOBS = (
     ACKnob('toe_rear_deg', 'toe_rear_u', '0.01 mm', 'deg', 'TOE_OUT_LR/RR', -120., 120., 1., -120., 120., 6., 'linear', 'rear',
            'angle per unit and SIGN = AcCarConfig.toe_deg_per_unit_rear / toe_sign_rear (a positive AC value is probably toe-IN on this car; TODO in game)',
            show_clicks=2),
-    damper_knob(DAMPER_KNOBS[0]),
-    damper_knob(DAMPER_KNOBS[1]),
+    ACKnob('heave_spring_front_kNpm', 'heave_spring_front_kNpm', 'N/mm', 'N/mm', 'SPRING_RATE_HF', 80., 180., 10., 80., 180., 120., 'linear', 'front',
+           'O2 revised: heave spring per hub, item unit N/mm = kN/m; OCD key = 2 x (x1000) (AC applies the heave force to each hub, OCD half the axle force on each, '
+           'accar.to_ocd); also enters the packer gap (corner and heave spring in parallel); linear in N/mm, not in Hz', show_clicks=2),
+    ACKnob('heave_spring_rear_kNpm', 'heave_spring_rear_kNpm', 'N/mm', 'N/mm', 'SPRING_RATE_HR', 70., 150., 10., 70., 150., 120., 'linear', 'rear',
+           'O2 revised: as the front heave spring (setup.ini range 70-150)', show_clicks=2),
 )
 # The likely AC defaults of the camber item (STATIC_CAMBER -3.0 / -2.0 deg in suspensions.ini, shown as -2.9 / -1.9 deg after the setup screen's round trip,
 # docs/research/AC_setup_units.md §2.4, READING). TODO in game: displayed default. ACSetup() keeps the replica's placeholder 0 until then (the box top).
@@ -150,8 +145,8 @@ class ACSetup:
     camber_rear_u: float = KNOBS[10].default             # CAMBER_LR/RR [0.1 deg]
     toe_front_u: float = KNOBS[11].default               # TOE_OUT_LF/RF [0.01 mm], positive = toe-out
     toe_rear_u: float = KNOBS[12].default                # TOE_OUT_LR/RR [0.01 mm]
-    damp_bump_front_Nspm: float = KNOBS[13].default      # DAMP_BUMP_LF/RF [N s/m]
-    damp_bump_rear_Nspm: float = KNOBS[14].default       # DAMP_BUMP_LR/RR [N s/m]
+    heave_spring_front_kNpm: float = KNOBS[13].default   # SPRING_RATE_HF [kN/m], per hub
+    heave_spring_rear_kNpm: float = KNOBS[14].default    # SPRING_RATE_HR [kN/m], per hub
 
     KNOBS: ClassVar[tuple] = KNOBS
 
@@ -263,7 +258,7 @@ class ACSetup:
     @staticmethod
     def saved_value(k, v):
         """What a saved setup file stores for the item at value `v` (item units): the spinner index from MIN in STEP for SHOW_CLICKS=2 items (springs, ARBs,
-        toe, dampers; docs/research/AC_setup_units.md §2.1, 7 exact hits on the saved SF70H file), the value itself for SHOW_CLICKS=0 items."""
+        toe; docs/research/AC_setup_units.md §2.1, 7 exact hits on the saved SF70H file), the value itself for SHOW_CLICKS=0 items."""
         return int(round((v - k.ac_min) / k.step)) if k.show_clicks == 2 else int(round(v)) if float(v).is_integer() else v
 
     def saved_values(self):

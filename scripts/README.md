@@ -14,7 +14,8 @@ Command-line tools. Run from the repo root.
 | `r4_dry_check.py` | R4 dry check: builds `--preset f1_r4` (lifetime offset) and relabels the f1_best_w35 buffer in memory (chain / anchor / F_v / entry-exit stats; the file is not written) |
 | `keeper_check.py` | Keeper stop / no-resume checks (reportable clean lap 2 <= the run's `trigger_lap2_s`, 95 s; any evaluation for a never-fade run (R3); R2 run ended itself) and the `pgrep -f` pattern of a run (`pattern RUN`, no prefix matches) |
 | `ac_build_replica_v2.py` | Build `data/ac/replica_f1modell_v2.json` (Jad's AC SF70H replica with the R4 aero rule, the toe keys and the translator constants) from `data/F1MODELL`; needs `PYTHONPATH=<ocd_first_lap-f1>`; deterministic |
-| `ac_damper_study.py` | Which two AC damper items become knobs 13-14: 16 setup.ini damper items at MIN / MAX, QSS and a driven flying lap with transient load / ride-height metrics; results in `docs/results/ac_dampers/` |
+| `ac_damper_study.py` | The O2 damper study (superseded by O2 revised: dampers are fixed, knobs 13-14 are the heave springs): 16 setup.ini damper items at MIN / MAX, QSS and a driven flying lap with transient load / ride-height metrics; results in `docs/results/ac_dampers/` |
+| `ac_heave_study.py` | The two heave-spring knobs (SPRING_RATE_HF / HR) at MIN / default / MAX: ground-contact gate, QSS lap, driven DemoPolicy flying lap with load / ride-height / pitch metrics; results in `docs/results/ac_heave/` |
 | `bench_env.py` | D1 env throughput and demo-driver lap benchmark |
 | `comparison/` | Data for the TUM vs OCD vs RL comparison: `export_tum_lap.py` (TUM's own lap, run in TUM's venv), `tum_pure_pursuit.py` (TUM's lap in OCD by pure pursuit), `export_rl_laps.py` (the RL driver's laps). Output and docs in [comparison/](../comparison/README.md) |
 | `bench/` | Throwaway throughput measurements (vec env, SAC speed); not part of the pipeline. Windows driver: `platforms/windows/bench.ps1` |
