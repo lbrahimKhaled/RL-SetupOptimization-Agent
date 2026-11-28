@@ -240,3 +240,4 @@ Code location: the driving code is on this branch; A3's critic and A2 code is on
 - O4: reject setups with ground contact at speed (gate), not report-only.
 - O5: brake torque stays a parameter; default x2 (per side, 7.8 kNm total) until an in-game brake test settles it.
 - O6: accar via .pth + pinned commit (technical default).
+- O2 revised (28 Nov, Ibrahim): the damper pair measured ≤0.004 s lap effect (docs/results/ac_dampers), so slots 13-14 become the HEAVE SPRINGS front/rear (SPRING_RATE_HF 80-180, SPRING_RATE_HR 70-150, N/mm, AC grid), settable in AC.
