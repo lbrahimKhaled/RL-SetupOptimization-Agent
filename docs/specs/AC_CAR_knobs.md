@@ -232,3 +232,11 @@ Code location: the driving code is on this branch; A3's critic and A2 code is on
 - W2. Units and semantics of `setup.ini` items in Kunos cars: `ROD_LENGTH_*` (0.1 mm?), `TOE_OUT_*` (0.01 mm of steering-arm shift?), wing `VALUE` (angle in degrees or an index added to `ANGLE`?), camber `STEP=1` with a fractional `MIN`, `SHOW_CLICKS` values.
 - W3. Whether any Kunos F1 car exposes a differential in `setup.ini`, and what `ctrl_single_lock.ini` (unreferenced here) is for.
 - In game (sim-runner, one session): camber default and displayed value, ride height at two rod values per axle, toe at two values, one aero circle test, slider steps for camber, toe and rods.
+
+## Ibrahim's decisions (28 Nov)
+- O1: knobs 2-3 and 5-7 on AC's own axes (front ARB, rear ARB, rear ride height, front wing, rear wing).
+- O2: the two LSD-lock knobs are REPLACED by two damper knobs that AC's setup.ini exposes (still 15 knobs, all settable in AC). Architect/coder pick the two dampers with the largest QSS/driven effect and justify.
+- O3: snap to the AC grid. Checked: the 15-knob AC grid has ~1e19 combinations (wings 31 steps, ARB 36/13, rods 41/15, toe 101/241, bias 17, dampers 25 each; coarsest: springs 5/8, camber 6/3), so the grid is not a limit.
+- O4: reject setups with ground contact at speed (gate), not report-only.
+- O5: brake torque stays a parameter; default x2 (per side, 7.8 kNm total) until an in-game brake test settles it.
+- O6: accar via .pth + pinned commit (technical default).
