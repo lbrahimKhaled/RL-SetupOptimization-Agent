@@ -13,9 +13,10 @@ from functools import lru_cache
 import warnings
 
 from . import sources
-from .data import AcCarConfig, CAR_NAME, CALIBRATION_STATUS
+from .data import AcCarConfig, CAR_NAME, CALIBRATION_STATUS, TURBO_LAWS
 from .knobs import ACSetup
 from .translate import load_car, ac_overrides, shim_setup, merged_overrides
+from .turbo import install_ctrl_turbo0
 
 QSS_SPEEDS = (15., 30., 45., 60., 75., 90.)    # g-g-v speeds [m/s]; the car reaches ~94 m/s (sf70h_f1's default list stops at 75)
 QSS_DYN_MODEL_EXP = 2.0                        # friction-ellipse exponent (sf70h_f1's value)
@@ -143,14 +144,18 @@ def ground_contact(setup, cfg=None, model=None):
 _CLASSES = {}
 
 
-def backend_class(turbo='ac'):
-    """The AcSetupBackend class for a turbo law: a subclass of the class accar.ocdlap_glue.build creates (cached per law)."""
+def backend_class(turbo='ctrl_turbo0'):
+    """The AcSetupBackend class for a turbo law: a subclass of the class accar.ocdlap_glue.build creates (cached per law). 'ctrl_turbo0' is not an accar
+    law: Jad's backend is built with 'ac' (same boost lag) and the boost target of F1MODELL/ctrl_turbo0.ini (rlsetup.ac.turbo) is installed on the
+    powertrain after every reset (a reset re-creates the powertrain)."""
+    if turbo not in TURBO_LAWS:
+        raise ValueError(f'turbo must be one of {TURBO_LAWS}, got {turbo!r}')
     if turbo not in _CLASSES:
         sources.ensure_accar()
         from accar.ocdlap_glue import build
         from ocd_lap import backend as bk
         model = load_car()
-        jad_backend, _, _ = build(model.replica, turbo=turbo, ers=False)
+        jad_backend, _, _ = build(model.replica, turbo='ac' if turbo == 'ctrl_turbo0' else turbo, ers=False)
         Base = type(jad_backend)
 
         class AcSetupBackend(Base):
@@ -193,6 +198,8 @@ def backend_class(turbo='ac'):
                     state = super().reset(shim_setup(ac), start_pose)
                 finally:
                     bk.Powertrain = saved               # Jad's reset installs the AC powertrain class for the whole process
+                if turbo == 'ctrl_turbo0':
+                    install_ctrl_turbo0(self.powertrain, self.ac_model.powertrain['turbo'])    # the reset re-created the powertrain
                 self.warnings = warns
                 self.ac_setup, self.gate_result = ac, gate
                 return state

@@ -69,14 +69,9 @@ def recommendations(fits, cfg):
             fr = [row.get('force_ratio') for row in p['runs'][0].get('fit', {}).get('variants', []) if row['variant'] == best['variant']]
             if fr and fr[0] is not None:
                 ev += f'; wheel force measured / replica {fr[0]:.2f}'
-            if best['variant'] == 'jad':
-                out.append(_rec('engine power (turbo law)', 'ac', "'ac' = Jad's boost law (758 kW peak)", 'turbo', conf, ev + '. Jad\'s boost law (758 kW peak) fits: no change.', 'keep', current=cur.turbo))
-            else:
-                out.append(_rec('engine power (turbo law)', 'ctrl_turbo0', 'boost law of F1MODELL/ctrl_turbo0.ini (about 531 kW peak)', None, conf,
-                                ev + '. The ctrl_turbo0.ini law (about 531 kW peak) fits better, but rlsetup/ac has NO parameter for it: AcCarConfig.turbo takes only '
-                                '\'ac\' (Jad), \'steady\', \'linear\'. A code change is needed (boost target = rpm x gear tables of F1MODELL/ctrl_turbo0.ini in the '
-                                'replica powertrain, accar.powertrain / data/ac/replica_f1modell_v2.json powertrain.turbo).', 'code change needed', current=cur.turbo,
-                                parameter='none yet (AcCarConfig.turbo has no ctrl_turbo0 law)'))
+            law, name = ('ac', "Jad's boost law (758 kW peak)") if best['variant'] == 'jad' else ('ctrl_turbo0', 'The ctrl_turbo0.ini law (about 531 kW peak)')
+            out.append(_rec('engine power (turbo law)', law, f"AcCarConfig.turbo = '{law}': " + name, 'turbo', conf, ev + f'. {name} fits best.',
+                            'keep' if cur.turbo == law else 'set', current=cur.turbo))
         else:
             out.append(_rec('engine power (turbo law)', None, 'boost law', 'turbo', 'none', f'{meas}. No replica on this machine: run --analyze on the Mac.', 'analyze', current=cur.turbo))
     # --- setup clicks -----------------------------------------------------------------------------------------------------

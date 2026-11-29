@@ -24,6 +24,7 @@ CAR_NAME = 'ac_sf70h'
 SETUP_NAME = 'ac_default'
 
 P = 'vehicle_dynamics_double_track.'
+TURBO_LAWS = ('ctrl_turbo0', 'ac', 'steady', 'linear')     # 'ac' / 'steady' / 'linear' = Jad's accar laws; 'ctrl_turbo0' = rlsetup.ac.turbo
 
 
 @dataclass(frozen=True)
@@ -34,7 +35,8 @@ class AcCarConfig:
                                            # (docs/research/AC_brake_torque.md §6): 3900 (x1) / 7800 (x2) / 15600 (x4, Jad)
     snap: bool = True                      # O3: evaluate typeable (snapped) setups
     gate: str = 'raise'                    # O4 ground-contact gate: 'raise' (reset refuses the setup) | 'record' (warn, drive) | 'off'
-    turbo: str = 'ac'                      # powertrain turbo law 'ac' | 'steady' | 'linear': a driving-stage decision (AC_CAR_check §7)
+    turbo: str = 'ctrl_turbo0'             # powertrain turbo law 'ctrl_turbo0' | 'ac' | 'steady' | 'linear'. Default 'ctrl_turbo0' (boost law of F1MODELL/ctrl_turbo0.ini,
+                                           # ~531 kW): chosen 29 Nov 2026 from the in-game probe (0.15 g rms vs 0.33 g for Jad's 'ac' law, 758 kW)
     # --- calibration constants (D8); status per docs/research/AC_setup_units.md ----------------------------------------
     rod_to_height_front: float = 1.0       # ride height [m] per rod length [m]: 1.0 at the hub, code-backed (rustyAC: ROD_LENGTH shifts the spring zero point);
     rod_to_height_rear: float = 1.0        # TODO in game: rideHeight telemetry at two rods per axle (also which point rideHeight reports: axle or wing point)
@@ -60,8 +62,8 @@ class AcCarConfig:
     def __post_init__(self):
         if self.gate not in ('raise', 'record', 'off'):
             raise ValueError(f"gate must be 'raise', 'record' or 'off', got {self.gate!r}")
-        if self.turbo not in ('ac', 'steady', 'linear'):
-            raise ValueError(f"turbo must be 'ac', 'steady' or 'linear', got {self.turbo!r}")
+        if self.turbo not in TURBO_LAWS:
+            raise ValueError(f"turbo must be one of {TURBO_LAWS}, got {self.turbo!r}")
         if not (math.isfinite(self.brake_torque_total_Nm) and self.brake_torque_total_Nm > 0):
             raise ValueError('brake_torque_total_Nm must be positive')
         if self.aero_fit_order not in (1, 2, 3):

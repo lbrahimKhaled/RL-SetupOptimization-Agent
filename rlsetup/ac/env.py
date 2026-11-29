@@ -9,7 +9,7 @@ Demo driver for the AC car (placeholders, tuned for sf70h_f1 / the earlier AC ch
   brake cap                     the demo driver's brake pedal cap is a fraction of the total brake torque; 0.3 x 15.6 kN m = 4.7 kN m was the
                                 absolute value of the AC checks (below the no-aero lock limit of this car, about 4.75 kN m), so the cap is
                                 BRAKE_CAP_TORQUE_NM / total
-Turbo law: AcCarConfig.turbo ('ac' default; 'ac' / 'steady' / 'linear' is a driving-stage decision, AC_CAR_check §7).
+Turbo law: AcCarConfig.turbo ('ctrl_turbo0' default since 29 Nov 2026, from the in-game probe; 'ac' / 'steady' / 'linear' remain available; rlsetup.ac.turbo).
 """
 from dataclasses import replace
 

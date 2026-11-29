@@ -5,11 +5,10 @@ The Windows PC may lack accar; then the probe records the measurements and `pyth
 comparison on the Mac. Samples are taken every 40 ms (20 physics steps of 2 ms), the rate of the AC telemetry, so the same estimators apply.
 
 Turbo variants (docs/handoff/AC_CAR_check.md §1.4): 'jad' = the replica's own boost law (758 kW peak, AcCarConfig.turbo = 'ac'); 'ctrl_turbo0' = the
-rpm x gear boost target of F1MODELL/ctrl_turbo0.ini (about 531 kW). The second is installed on one backend instance only (the powertrain's
-`_boost_target`), never in the shared classes.
+rpm x gear boost target of F1MODELL/ctrl_turbo0.ini (about 531 kW, AcCarConfig.turbo = 'ctrl_turbo0', the car's default since 29 Nov 2026; the law is
+rlsetup.ac.turbo, installed by the backend's reset). The probe builds each backend with the turbo of its variant.
 """
 import math
-import re
 
 import numpy as np
 
@@ -31,39 +30,34 @@ def available():
 
 
 def ctrl_turbo0_laws(folder=None):
-    """((rpm, boost) LUT, (gear index, factor) LUT) of F1MODELL/ctrl_turbo0.ini: CONTROLLER_0 = rpm, CONTROLLER_1 = gear (index 1 = first gear)."""
-    from rlsetup.ac import sources
-    text = (sources.f1modell_dir() if folder is None else __import__('pathlib').Path(folder)).joinpath('ctrl_turbo0.ini').read_text(errors='replace').replace('\r', '')
-    luts = re.findall(r'LUT=\(\|(.*?)\|\)', text)
-    if len(luts) < 2:
-        raise ValueError('ctrl_turbo0.ini: expected two LUT lines')
-    parse = lambda s: np.array([[float(a) for a in kv.split('=')] for kv in s.strip('|').split('|') if '=' in kv])
-    return parse(luts[0]), parse(luts[1])
+    """((rpm, boost) LUT, (gear index, factor) LUT) of F1MODELL/ctrl_turbo0.ini (shared with the car: rlsetup.ac.turbo.ctrl_turbo0_laws)."""
+    from rlsetup.ac.turbo import ctrl_turbo0_laws as laws
+    return laws(folder)
+
+
+_TURBO_OF_VARIANT = {'jad': 'ac', 'ctrl_turbo0': 'ctrl_turbo0'}    # probe variant -> AcCarConfig.turbo of the backend (the car's default is 'ctrl_turbo0')
 
 
 def _backend(brake_total_Nm, wing_front_deg=None, *, variant='jad', setup=None, gate='off'):
     from rlsetup.ac.car import make_ac_backend
     from rlsetup.ac.data import AcCarConfig
     from rlsetup.ac.knobs import ACSetup
-    cfg = AcCarConfig(brake_torque_total_Nm=float(brake_total_Nm), gate=gate)
+    if variant not in _TURBO_OF_VARIANT:
+        raise ValueError(f'unknown turbo variant {variant!r}')
+    cfg = AcCarConfig(brake_torque_total_Nm=float(brake_total_Nm), gate=gate, turbo=_TURBO_OF_VARIANT[variant])
     b = make_ac_backend(max_brake_torque_Nm=float(brake_total_Nm), cfg=cfg)
     setup = setup if setup is not None else ACSetup() if wing_front_deg is None else ACSetup(wing_front_deg=float(wing_front_deg))
     return b, setup
 
 
 def _install_variant(b, variant, boost_scale=1.):
-    """Patch the turbo law of this backend's powertrain (after reset). 'jad': nothing (optionally scaled boost); 'ctrl_turbo0': the controller's target."""
-    pt = b.powertrain
-    tb = b.ac_model.powertrain['turbo']
-    if variant == 'ctrl_turbo0':
-        rpm_lut, gear_lut = ctrl_turbo0_laws()
-        cap = min(tb['wastegate'] or tb['max_boost'], tb['max_boost'])
-
-        def target(rpm):
-            return min(cap, float(np.interp(rpm, rpm_lut[:, 0], rpm_lut[:, 1])) * float(np.interp(pt.gear + 1, gear_lut[:, 0], gear_lut[:, 1]))) * pt.pedal ** tb['gamma']
-        pt._boost_target = target
-    elif variant != 'jad':
+    """After reset: check that the backend runs the turbo law of `variant` (the law itself is the backend's: AcCarConfig.turbo, installed by its reset)
+    and apply `boost_scale` to the boost target of this powertrain instance. Returns the powertrain."""
+    if variant not in _TURBO_OF_VARIANT:
         raise ValueError(f'unknown turbo variant {variant!r}')
+    if b.ac_turbo != _TURBO_OF_VARIANT[variant]:
+        raise ValueError(f'backend built with turbo {b.ac_turbo!r}, not the law of variant {variant!r}')
+    pt = b.powertrain
     if boost_scale != 1.:
         inner = pt._boost_target
         pt._boost_target = lambda rpm: boost_scale * inner(rpm)
@@ -97,7 +91,7 @@ def run_accel_brake(brake_total_Nm, v0_mps, *, v_brake_mps, brake_pedal=1., v_en
     """Hold `v0_mps` for `warmup_s`, then full throttle until `v_brake_mps`, then brake pedal `brake_pedal` until `v_end_mps` (0 = until the speed falls
     below 1 m/s, the loop stops at t_max_s). Returns arrays t, v, x, gear, rpm, brake (pedal), kappa_front sampled every 40 ms from the full throttle."""
     from ocd_lap.backend import Inputs, StartPose
-    b, setup = _backend(brake_total_Nm)
+    b, setup = _backend(brake_total_Nm, variant=variant)
     b.reset(setup, StartPose(0., 0., 0., float(v0_mps)))
     _install_variant(b, variant, boost_scale)
     state = _warmup(b, v0_mps, warmup_s)
@@ -119,7 +113,7 @@ def run_accel_brake(brake_total_Nm, v0_mps, *, v_brake_mps, brake_pedal=1., v_en
 def run_wot(v0_mps, seconds, *, variant='jad', brake_total_Nm=7800., boost_scale=1., warmup_s=1.5):
     """`warmup_s` at `v0_mps`, then full throttle for `seconds` on the replica (default setup): arrays as run_accel_brake."""
     from ocd_lap.backend import Inputs, StartPose
-    b, setup = _backend(brake_total_Nm)
+    b, setup = _backend(brake_total_Nm, variant=variant)
     b.reset(setup, StartPose(0., 0., 0., float(v0_mps)))
     _install_variant(b, variant, boost_scale)
     _warmup(b, v0_mps, warmup_s)
