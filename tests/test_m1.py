@@ -77,9 +77,10 @@ def test_new_blocks_are_omitted_while_off():
     for name, make in PRESETS.items():
         j = json.loads(config_json(make()))
         m1 = name.startswith('monza_f1_m1')
+        ac4b = name.startswith('bcn_ac_f4b')      # AC 4b: M1 recipe on the same track: best rule + stop rules, no second evaluation set
         for k in ('best', 'second_eval', 'escalate'):
-            assert (k in j) == m1, (name, k)
-        assert ('transfer' in j['warm']) == m1, name
+            assert (k in j) == (m1 or (ac4b and k != 'second_eval')), (name, k)
+        assert ('transfer' in j['warm']) == (m1 or ac4b), name
     j = json.loads(config_json(PRESETS['monza_f1_m1']()))
     assert j['second_eval']['env'] == json.loads(json.dumps(PRESETS['monza_f1_m1']().second_eval.env.to_dict()))
     assert j['checkpoint_interval'] is None

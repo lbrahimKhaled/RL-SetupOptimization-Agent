@@ -85,7 +85,7 @@ def test_remap_off_equals_head_bitwise(deadzone):
 def test_presets_and_env_dicts_without_the_remap_are_unchanged():
     for name, make in PRESETS.items():
         c = make()
-        assert ('throttle_remap' in c.to_dict()['env']) == name.startswith(('bcn_f1_r6', 'monza_f1_m1')), name   # M1: R6b's env
+        assert ('throttle_remap' in c.to_dict()['env']) == name.startswith(('bcn_f1_r6', 'monza_f1_m1', 'bcn_ac_f4b')), name   # M1 / AC 4b: R6b's env
         warm_r6 = name in ('bcn_f1_r6', 'bcn_f1_r6_smoke')                          # the scratch presets: no warm start
         assert ('lifetime_schedules' in c.to_dict()) == warm_r6, name
         assert ('throttle_relabel' in c.to_dict()['warm']) == warm_r6, name

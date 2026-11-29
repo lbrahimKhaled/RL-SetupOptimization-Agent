@@ -865,6 +865,61 @@ def _monza_f1_m1_smoke():
                    second_eval=replace(c.second_eval, interval=150_000, stochastic_laps=3))
 
 
+BCN_AC_SETUP = 'bcn_f1_best_ac'        # AC4b §8.2: data/ac/setups/bcn_f1_best_ac.ini (rlsetup.driving.setups.FILE_SETUPS)
+# AC4b §3: the only env fields that may differ from R6b's config.json (agent.transfer_env_diffs)
+BCN_AC_F4B_ENV_DIFFS = ('car', 'setup', 'max_brake_torque_Nm', 'demo.brake_cap', 'retry.start_step', 'eval_laps')
+BCN_AC_F4B_E2_MAX_FASTEST_S = 90.0     # E2 threshold [s] = 1.086 x 82.861 s (AC QSS on the IQP w3.0 line, spec §1); a literal: no QSS call at import time,
+                                       # the pre-launch check (sim-runner, spec §9) asserts the ratio against the live AC QSS; the test only the arithmetic
+
+
+def _bcn_ac_f4b():
+    """AC4b (docs/specs/AC_DRIVER_4b.md incl. Ibrahim's decisions of 29 Nov 2026): R6b's driver fine-tuned on the AC replica car
+    'ac_sf70h' on Barcelona (Catalunya). Cross-track-style warm start (warm.transfer, as M1) from R6b best_aided.zip (sha256
+    asserted): actor, critics + targets, log alpha (0.0607) and the three Adam states; step counter 0; no init buffer, the buffer
+    is prefilled with 200k AC demo transitions (R6b's demo config: noise (0.05, 0.1, 0.1), fraction 0.5-0.8, gate 0.8; no BC, no
+    R6b rows). Env = R6b's (bcn_f1_r6 preset) with only car 'ac_sf70h', setup 'bcn_f1_best_ac' (the saved AC file), brake torque
+    and demo brake cap from rlsetup.ac.env.ac_env_config (AcCarConfig: 7.8 kN m, cap 0.603), retries from step 0 and eval_laps 6
+    (= warm.transfer_env_diffs); track, xi_ref, apex split 930 m, reward per metre, throttle remap, obs, starts unchanged. 20k
+    env steps of online critic phase (actor + alpha frozen, no offline grad steps), then the unfreeze; actor lr 1e-4, critic 3e-4,
+    lr scale 1.0 to 1.0M, linear decay to 0.01 at 2.5M, held to 3.0M (own step axis: lifetime_schedules off); alpha learned
+    (target -3); crash emphasis x3 from step 0; guard as R6b (0.4, window 200k, baseline = the zero-shot probe). Evaluation every
+    100k (6-lap det + 10 stochastic laps; no second evaluation set), best rule >= 2 det flying laps and >= 7/10 clean stochastic,
+    fastest det flying lap -> best_bcn_ac.zip; no step_*.zip; last.zip + replay_buffer.pkl overwritten at every evaluation. Stop
+    rules E1 (500k) / E2 (1.5M, > 90.0 s). Run name: bcn_ac_f4b (runs/mac/D2). Needs ocd_first_lap-f1 on PYTHONPATH."""
+    from ..ac.env import ac_env_config
+    c = _bcn_f1_r6()
+    ac = ac_env_config('Catalunya')
+    env = replace(c.env, car=ac.car, setup=BCN_AC_SETUP, max_brake_torque_Nm=ac.max_brake_torque_Nm,
+                  demo=replace(c.env.demo, brake_cap=ac.demo.brake_cap), eval_laps=M1_EVAL_LAPS,
+                  retry=replace(c.env.retry, start_step=0))
+    return replace(c, preset='bcn_ac_f4b', total_timesteps=3_000_000, max_wall_h=None, init_from=MONZA_M1_INIT,
+                   lifetime_schedules=False, env=env,
+                   warm=replace(c.warm, init_buffer=None, relabel=False, speed_relabel=False, throttle_relabel=False,
+                                offline_critic_grad_steps=0, offline_critic_lr_scale=None, critic_warmup_steps=20_000,
+                                actor_lr=1e-4, load_critics=True, load_alpha=True, load_optimizers=True, transfer=True,
+                                init_sha256=R6B_BEST_AIDED_SHA256, transfer_env_diffs=BCN_AC_F4B_ENV_DIFFS),
+                   lr_decay=LrDecayConfig(enabled=True, start_step=1_000_000, end_step=2_500_000, floor=.01),
+                   crash_emphasis=replace(c.crash_emphasis, start_step=0),
+                   eval=replace(c.eval, interval=100_000, stochastic_laps=10, seed=0),
+                   checkpoint_interval=None, replay_buffer_save_every=100_000,
+                   best=BestRuleConfig(enabled=True, name='bcn_ac', min_det_flying=2, min_sto_clean=7, tie_s=.05),
+                   second_eval=SecondEvalConfig(enabled=False),
+                   escalate=EscalateConfig(enabled=True, e1_step=500_000, e1_min_det_flying=1, e1_max_sto_clean=2,
+                                           e2_step=1_500_000, e2_max_fastest_s=BCN_AC_F4B_E2_MAX_FASTEST_S),
+                   vec_start_method='spawn', stop=replace(c.stop, plateau=False))
+
+
+def _bcn_ac_f4b_smoke():
+    """bcn_ac_f4b compressed (spec §8.3): 150k env steps (max_wall_h 1 only a safety cap), evaluation every 25k with 3 stochastic
+    laps, best rule clean bar 2 of the 3 stochastic laps (smoke only), replay buffer saved every 25k, dirty tree allowed.
+    Everything else (demos, 20k frozen phase, lr, alpha, guard, files) as bcn_ac_f4b; E1 / E2 are not reached."""
+    c = _bcn_ac_f4b()
+    return replace(c, preset='bcn_ac_f4b_smoke', total_timesteps=150_000, max_wall_h=1., strict_provenance=False,
+                   eval=replace(c.eval, interval=25_000, stochastic_laps=3),
+                   replay_buffer_save_every=25_000,
+                   best=replace(c.best, min_sto_clean=2))
+
+
 def _f1_r2_smoke():
     """f1_r2 compressed to 150k env steps (R2-9.2): w = 1 until 60k, fade to 0 at 120k,
     reportable from 150k (gap 30k); eval every 25k with 3 stochastic laps, probe every 5k,
@@ -885,7 +940,8 @@ PRESETS = {'full': lambda: TrainConfig(preset='full'), 'smoke': _smoke, 'r1_warm
            'bcn_f1_r6_scratch': _bcn_f1_r6_scratch, 'bcn_f1_r6_scratch_smoke': _bcn_f1_r6_scratch_smoke, 'f1_sha': _f1_sha, 'f1_sha_w35': _f1_sha_w35,
            'f1_best_w35': _f1_best_w35, 'f1_r2': _f1_r2, 'f1_r2_smoke': _f1_r2_smoke, 'f1_r3': _f1_r3,
            'f1_r4': _f1_r4, 'f1_r4_scratch': _f1_r4_scratch,
-           'monza_f1_m1': _monza_f1_m1, 'monza_f1_m1_smoke': _monza_f1_m1_smoke}
+           'monza_f1_m1': _monza_f1_m1, 'monza_f1_m1_smoke': _monza_f1_m1_smoke,
+           'bcn_ac_f4b': _bcn_ac_f4b, 'bcn_ac_f4b_smoke': _bcn_ac_f4b_smoke}
 
 
 # --- dict / override helpers (JSON round trip of nested frozen dataclasses) -------------------------

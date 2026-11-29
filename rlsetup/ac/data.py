@@ -31,8 +31,9 @@ TURBO_LAWS = ('ctrl_turbo0', 'ac', 'steady', 'linear')     # 'ac' / 'steady' / '
 class AcCarConfig:
     """Parameters and calibration constants of the AC car. Frozen; `digest()` enters every cache key."""
     # --- parameters with a decision (Ibrahim, 28 Nov) ------------------------------------------------------------
-    brake_torque_total_Nm: float = 7800.   # O5: MAX_TORQUE 3900 x 2 ("per side", CSP wiki reading, ~55 %); TODO in-game brake test
-                                           # (docs/research/AC_brake_torque.md §6): 3900 (x1) / 7800 (x2) / 15600 (x4, Jad)
+    brake_torque_total_Nm: float = 7800.   # O5: MAX_TORQUE 3900 x 2 ("per side", CSP wiki reading); SETTLED in game on 29 Nov 2026: light-pedal runs
+                                           # (pedal 0.25 / 0.4, rms decel error 0.10 g at 7800 N m, runner-up 3900 0.46 g worse; high confidence;
+                                           # runs/windows/ac/car_probe_20261129_170656_analysis_summary.txt). Candidates were 3900 (x1) / 7800 (x2) / 15600 (x4, Jad)
     snap: bool = True                      # O3: evaluate typeable (snapped) setups
     gate: str = 'raise'                    # O4 ground-contact gate: 'raise' (reset refuses the setup) | 'record' (warn, drive) | 'off'
     turbo: str = 'ctrl_turbo0'             # powertrain turbo law 'ctrl_turbo0' | 'ac' | 'steady' | 'linear'. Default 'ctrl_turbo0' (boost law of F1MODELL/ctrl_turbo0.ini,
@@ -99,7 +100,9 @@ class AcCarConfig:
 
 # value, source, status, how to settle (spec §2.7 + docs/research/AC_setup_units.md); the TODO list for the in-game session and the web questions
 CALIBRATION_STATUS = {
-    'brake_torque_total_Nm': ('7800 N m', 'O5: x2 reading, CSP wiki "per side"; 55 % evidence', 'OPEN (parameter)', 'in-game brake test from 300 km/h (AC_brake_torque.md §6)'),
+    'brake_torque_total_Nm': ('7800 N m', 'in-game light-pedal brake runs, 29 Nov 2026 (runs/windows/ac/car_probe_20261129_170656_analysis_summary.txt): '
+                                          'replica rms decel error 0.10 g at 7800 N m, 3900 N m is 0.46 g worse, continuous fit 8517 N m; was O5 x2 reading, 55 %',
+                              'settled, high confidence (Ibrahim, 29 Nov 2026; docs/specs/AC_DRIVER_4b.md §11.5)', 'nothing open'),
     'rod_to_height_front/rear': ('1.0', 'code-backed at the hub (rustyAC suspension.rs: the rod shifts the spring zero point, equilibrium moves 1:1)', 'code-backed',
                                  'rideHeight telemetry at two rods per axle; which point rideHeight reports (axle vs the wing points, whose height moves 1.21x at the front wing)'),
     'toe_deg_per_unit_front/rear': ('0.0067 / 0.0042 deg per unit', 'unit 1e-5 m code-backed; angle by kingpin-axis calculation (spec arm formula: 0.0070 / 0.0049)',

@@ -143,6 +143,22 @@ def eval_envs(cfg, track, qss, corners=None):
             'probe': mk(replace(e, max_episode_s=cfg.guard.probe_s))}
 
 
+def ac_metadata(env_cfg):
+    """provenance.json blocks of an AC-car run: 'ac_car' (rlsetup.ac.car.provenance: replica / F1MODELL / accar / rlsetup.ac hashes, AcCarConfig,
+    calibration status) and, when env.setup is a setup file saved by the game, 'ac_setup_file' (path, sha256, digest, non-knob problems). None for every
+    other car, so their provenance.json is unchanged."""
+    from ..ac import is_ac_car
+    if not is_ac_car(env_cfg.car):
+        return None
+    from ..ac.car import provenance
+    from .setups import file_setup_provenance
+    out = {'ac_car': provenance()}
+    f = file_setup_provenance(env_cfg.setup)
+    if f is not None:
+        out['ac_setup_file'] = f
+    return out
+
+
 def reference_metadata(env_cfg, env, track, qss):
     """provenance.json 'reference' for a 'csv:' xi_ref (None otherwise, so the provenance of
     'path' / 'raceline' runs is unchanged): spec, name, digest, length, the CSV's path and sha256,
@@ -697,7 +713,8 @@ def run_pipeline(cfg, run_name, *, allow_dirty=False, argv=None):
         envs = eval_envs(cfg, track, qss, table)
         prov = training_provenance(track, n_envs=cfg.n_envs, qss=qss, reference_digest=envs['probe'].ref.digest,
                                    track_sha256=tsha, config_json=cj, argv=argv, allow_dirty=allow_dirty,
-                                   reference=reference_metadata(cfg.env, envs['probe'], track, qss))
+                                   reference=reference_metadata(cfg.env, envs['probe'], track, qss),
+                                   extra=ac_metadata(cfg.env))
         write_json(run_dir / 'provenance.json', prov)
         run.status(phase='setup', state='running', run_name=run_name, seed=cfg.seed, preset=cfg.preset,
                    rollbacks=0, stop_reason=None)

@@ -4,6 +4,7 @@ Modules (this package never imports `rlsetup.critic`; AC code only):
     sources    where accar (Jad's package, pinned commit b51f7b4) and the F1MODELL data live, and how they are verified
     data       AcCarConfig (parameters + calibration constants, with status), the replica file
     knobs      ACSetup: the 15 knobs in AC units, normalised vector, AC-grid snapping, UI export
+    setup_file read_setup_ini: a setup file saved by the game -> ACSetup (strict on the 15 knobs)
     aero       AC's wing model fitted to OCD's lift polynomial with rule R4
     translate  ac_overrides: AC setup -> the OCD keys the knobs own (pure); the shim Setup
     car        registry ('ac_sf70h' in ocd_lap.cars), AcSetupBackend, ground-contact gate, provenance

@@ -5,6 +5,7 @@ Spec: `docs/specs/AC_CAR_knobs.md` (incl. Ibrahim's decisions O1-O6, 28 Nov). Un
 | Module | Role |
 |---|---|
 | `knobs.py` | `ACSetup`: 15 knobs in AC item units (slots 13-14 = heave springs HF / HR, O2 revised), normalised vector, snapping to the slider grid, `to_ac_ui()`, `saved_values()` (setup-file VALUEs) |
+| `setup_file.py` | `read_setup_ini(path)` -> snapped `ACSetup` of a setup file saved by the game; strict on the 15 knobs (inside setup.ini MIN..MAX, on the grid, left = right, else `SetupFileError`), other sections reported (`read_setup_report`); named setup `bcn_f1_best_ac` |
 | `translate.py` | `ac_overrides(setup)` -> the 40 OCD keys the knobs own (incl. the two heave springs and the packer gaps); the other 181 replica keys are fixed (dampers, LSD locks, ...); shim `Setup` |
 | `aero.py` | AC wing model fitted to OCD's lift polynomial, rule R4 |
 | `car.py` | `register()` (car 'ac_sf70h' in `ocd_lap.cars.CARS`), `AcSetupBackend` (wraps Jad's glue, restores the powertrain patch), ground-contact gate, provenance |
