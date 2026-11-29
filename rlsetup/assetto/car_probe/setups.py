@@ -173,13 +173,18 @@ class SetupBounds:
     def item(self, section):
         return self.items.get(section)
 
-    def check_text(self, text, name='file'):
+    def check_text(self, text, name='file', passthrough=None):
         """(problems, n_checked): every section with a VALUE line is checked against its item; a section setup.ini does not know is a problem (it cannot
-        be judged, and the rule covers all values). problems = ['<name> [SECTION] VALUE=x: reason', ...]."""
+        be judged, and the rule covers all values). problems = ['<name> [SECTION] VALUE=x: reason', ...].
+        `passthrough` = {SECTION: VALUE string} of the game-saved template: a section whose VALUE is exactly the template's is the game's own entry, copied
+        unchanged, and is not judged here (Ibrahim, 29 Nov 2026: accept and report; see `template_notes`). Every value the probe sets is still checked."""
         problems, n = [], 0
+        passthrough = passthrough or {}
         for sec, kv in parse_sections(text):
             vals = [v for k, v in kv if k == 'VALUE']
             if not vals:
+                continue
+            if sec in passthrough and vals[0].strip() == passthrough[sec]:
                 continue
             ib = self.items.get(sec)
             if ib is None:
@@ -195,12 +200,39 @@ class SetupBounds:
         return problems, n
 
 
-def assert_inside_bounds(files, bounds):
+KNOB_SECTIONS = frozenset(sec for k in KNOB.values() for sec in k.sections)     # the 15 knobs' sections: always judged, from any source
+
+
+def template_values(template_text):
+    """{SECTION: VALUE string} of a game-saved template's NON-knob entries (empty without one). The 15 knobs are never in it: they are judged even when
+    copied from the template (the same rule as rlsetup.ac.setup_file: strict on the knobs, report the rest)."""
+    if not template_text:
+        return {}
+    out = {}
+    for sec, kv in parse_sections(template_text):
+        vals = [v for k, v in kv if k == 'VALUE']
+        if vals and sec not in KNOB_SECTIONS:
+            out[sec] = vals[0].strip()
+    return out
+
+
+def template_notes(template_text, bounds):
+    """The game's own template entries that setup.ini cannot vouch for (unknown items, values outside MIN..MAX or off the grid): copied unchanged into
+    every probe file and reported, not refused (Ibrahim, 29 Nov 2026). Saved SF70H files carry BRAKE_ENGINE, MGUH_MODE, MGUK_DELIVERY, MGUK_RECOVERY,
+    TYRES (not in setup.ini) and FUEL=1 (MIN 5)."""
+    if not template_text:
+        return []
+    problems, _ = bounds.check_text(template_text, 'template')
+    return [p for p in problems if p.split('[', 1)[1].split(']', 1)[0] not in KNOB_SECTIONS]
+
+
+def assert_inside_bounds(files, bounds, template_text=None):
     """files: {name: text}. Raises SetupBoundsError listing every violation (nothing is written by the caller before this passes). Returns the number of
-    sections checked."""
+    sections checked. Entries copied unchanged from `template_text` (the game's own file) are not judged: `template_notes` reports them."""
     problems, n = [], 0
+    passthrough = template_values(template_text)
     for name, text in files.items():
-        p, k = bounds.check_text(text, name)
+        p, k = bounds.check_text(text, name, passthrough)
         problems += p
         n += k
     if problems:
@@ -415,7 +447,7 @@ def render_all(plans, car, template_text=None, bounds=None):
 def check_all(plans, car, template_text=None, bounds=None):
     """The hard rule on the files the plans would produce: returns the number of sections checked or raises SetupBoundsError. Pure (writes nothing)."""
     bounds = SetupBounds.load() if bounds is None else bounds
-    return assert_inside_bounds(render_all(plans, car, template_text, bounds), bounds)
+    return assert_inside_bounds(render_all(plans, car, template_text, bounds), bounds, template_text)
 
 
 def write_files(plans, car, dirs, template_text=None, bounds=None):
@@ -423,7 +455,7 @@ def write_files(plans, car, dirs, template_text=None, bounds=None):
     nothing written, if any value is outside MIN..MAX or off the grid). Only `rlprobe_*` names are ever replaced. Returns [{'file', 'dir', 'mode'}]."""
     bounds = SetupBounds.load() if bounds is None else bounds
     texts = {plan.filename: render(plan, car, template_text, bounds) for plan in plans}
-    assert_inside_bounds({name: t for name, (t, _) in texts.items()}, bounds)
+    assert_inside_bounds({name: t for name, (t, _) in texts.items()}, bounds, template_text)
     written = []
     for plan in plans:
         text, mode = texts[plan.filename]

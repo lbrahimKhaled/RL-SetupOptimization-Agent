@@ -563,12 +563,18 @@ def test_a_template_with_an_off_grid_value_is_caught_before_writing(tmp_path):
     text = ''.join(f'[{s}]\nVALUE={int(round(ib.encode(ib.lo)))}\n\n' for s, ib in bounds.items.items())
     plans = setups.plan_setups({**setups.fallback_defaults(), 'rod_front': 250.}, CFG, bounds=bounds)
     assert setups.check_all(plans, 'ks_ferrari_sf70h', text, bounds) > 0
-    bad = text.replace('[PACKER_RANGE_LF]\nVALUE=20', '[PACKER_RANGE_LF]\nVALUE=19')      # below MIN
-    with pytest.raises(setups.SetupBoundsError, match='PACKER_RANGE_LF'):
-        setups.write_files(plans, 'ks_ferrari_sf70h', [(tmp_path / 'a', False)], bad, bounds)
+    # Ibrahim, 29 Nov 2026: the game's own entries copied unchanged from the template are reported, not refused (a saved SF70H file has
+    # BRAKE_ENGINE / MGU* / TYRES, unknown to setup.ini, and FUEL=1 below MIN 5)
+    bad = text.replace('[PACKER_RANGE_LF]\nVALUE=20', '[PACKER_RANGE_LF]\nVALUE=19')      # below MIN, but the game's own value
+    setups.write_files(plans, 'ks_ferrari_sf70h', [(tmp_path / 'a', False)], bad, bounds)
+    knob_bad = text.replace('[SPRING_RATE_LF]\nVALUE=0', '[SPRING_RATE_LF]\nVALUE=-1')     # a knob is judged even from the template
+    with pytest.raises(setups.SetupBoundsError, match='SPRING_RATE_LF'):
+        setups.check_all(plans, 'ks_ferrari_sf70h', knob_bad, bounds)
+    assert any('PACKER_RANGE_LF' in n for n in setups.template_notes(bad, bounds))
     unknown = text + '[SOMETHING_NEW]\nVALUE=1\n'
-    with pytest.raises(setups.SetupBoundsError, match='no such item'):
-        setups.check_all(plans, 'ks_ferrari_sf70h', unknown, bounds)
+    assert setups.check_all(plans, 'ks_ferrari_sf70h', unknown, bounds) > 0
+    assert any('no such item' in n for n in setups.template_notes(unknown, bounds))
+    # (a value the probe sets off its grid still refuses everything: the test above with plans[:1] + [bad])
     setups.write_files(plans[:2], 'ks_ferrari_sf70h', [(tmp_path / 'ok', False)], text, bounds)
     assert sorted(p.name for p in (tmp_path / 'ok').iterdir()) == [plans[0].filename, plans[1].filename]
 
@@ -846,6 +852,10 @@ def test_a_template_value_outside_setup_ini_writes_no_file_and_sends_nothing(tmp
     assert bad in text
     game.save_template(text.replace(bad, bad.replace('VALUE=20', 'VALUE=19').replace('VALUE=0', 'VALUE=-1')))     # below MIN (packer 20) / a negative spinner index
     game, result, code = run_setup(tmp_path, game=game)
+    if 'PACKER' in bad:      # a non-knob entry of the game's own file: kept and reported (Ibrahim, 29 Nov 2026)
+        assert code == 0 and any('PACKER_RANGE_LF' in w and 'kept as the game saved it' in w for w in result['warnings'])
+        return
+    # one of the 15 knobs: judged even from the template, nothing written or sent
     assert code == 1 and any('outside setup.ini' in e for e in result['errors']) and game.car.cmds == [] and game.teleporter.requests == []
     assert sorted(p.name for p in game.folder().iterdir()) == ['rlprobe_template.ini'] and not game.folder('generic').exists()
 

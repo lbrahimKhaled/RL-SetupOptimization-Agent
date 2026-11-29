@@ -371,6 +371,8 @@ def _setup_test(args, ctx, groups, result, say, ask):
     plans = setups_mod.plan_setups(base, cfg, groups, bounds)
     try:       # Ibrahim's rule: all values inside setup.ini MIN..MAX and on its grid, asserted for ALL files before the first is written
         n_checked = setups_mod.check_all(plans, car, template_text, bounds)
+        result['warnings'].extend(f'template entry kept as the game saved it (not judged by setup.ini): {n}'
+                                  for n in setups_mod.template_notes(template_text, bounds))
         written = setups_mod.write_files(plans, car, dirs, template_text, bounds)
     except setups_mod.SetupBoundsError as exc:
         raise session.Refused(f'{exc}\n  (the template is the default setup saved by the game: a value off the grid there must be moved in the game and the template saved again)')
