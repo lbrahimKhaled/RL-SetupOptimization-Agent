@@ -326,7 +326,7 @@ def test_t5_wing_angles_of_the_aero_model_are_restored():
 
 # ---------------------------------------------------------------------------------------------------------------- gate (O4)
 def test_gate_default_passes_and_low_front_height_is_refused(model):
-    cfg = AcCarConfig()
+    cfg = AcCarConfig(gate_speed_mps=90.)          # the spec §2.4 heights were measured at 90 m/s (the default gate speed is 85 m/s since 29 Nov)
     g = accar_mod.ground_contact(ACSetup(), cfg, model)
     assert g['ok'] and 0.0015 < g['front_m'] < 0.0030 and g['rear_m'] > 0.04               # +2.1 mm front at 90 m/s (spec §2.4)
     low = ACSetup(rod_front_u=100.)
@@ -354,7 +354,7 @@ def test_gate_default_passes_and_low_front_height_is_refused(model):
 def test_gate_at_the_heave_spring_ends(model):
     """O4 x O2: measured at 90 m/s (4 s hold) with every other knob at the AC default. The front heave spring sets the front ride height (default +2.2 mm, softest +0.2 mm,
     stiffest +8.4 mm), the rear one the rear (+44 .. +57 mm). Each knob alone passes at both ends; both at MIN together touch the ground by 0.06 mm and are refused."""
-    cfg, d = AcCarConfig(), ACSetup()
+    cfg, d = AcCarConfig(gate_speed_mps=90.), ACSetup()
     lo_f, hi_f = d.replace(heave_spring_front_kNpm=80.), d.replace(heave_spring_front_kNpm=180.)
     lo_r, hi_r = d.replace(heave_spring_rear_kNpm=70.), d.replace(heave_spring_rear_kNpm=150.)
     g = {n: accar_mod.ground_contact(s, cfg, model) for n, s in (('lo_f', lo_f), ('hi_f', hi_f), ('lo_r', lo_r), ('hi_r', hi_r))}

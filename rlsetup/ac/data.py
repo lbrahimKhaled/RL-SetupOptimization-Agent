@@ -54,7 +54,7 @@ class AcCarConfig:
     aero_rear_box_below_m: float = 0.050   # rear box [max(0, h_r - this), h_r + aero_rear_box_above_m]
     aero_rear_box_above_m: float = 0.005
     # --- ground-contact gate (O4) -----------------------------------------------------------------------------------
-    gate_speed_mps: float = 90.0           # the 90 m/s hold (track v_max) of scripts/bcn_setup_sweep.py
+    gate_speed_mps: float = 85.0           # hold speed of the gate = the car's real top speed (QSS 305.7 km/h with ctrl_turbo0; Ibrahim, 29 Nov 2026; was 90)
     gate_hold_s: float = 4.0
     gate_min_height_m: float = 0.0         # infeasible if the dynamic front or rear ride height is below this
     version: str = 'ac-knobs-1'            # bump when the translator's physics changes

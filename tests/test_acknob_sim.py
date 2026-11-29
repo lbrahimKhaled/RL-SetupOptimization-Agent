@@ -46,7 +46,7 @@ KNOWN_FIT_MISSES = {(30., 0., 100., 400., 60.): -6.9, (30., 30., 100., 400., 60.
 def test_t9_polynomial_follows_ac_wing_model_where_the_car_drives():
     """4 wing corners x 5 ride-height corners, holds at 30 / 60 / 75 / 90 m/s: |OCD polynomial / AC wing model - 1| <= 3 % at 60 and 75 m/s (90 m/s: for the
     setups the gate lets through); failures must coincide with the ground-contact gate or be in KNOWN_FIT_MISSES."""
-    cfg, model, m = AcCarConfig(), tr.load_car(), aero.get_model()
+    cfg, model, m = AcCarConfig(gate_speed_mps=90.), tr.load_car(), aero.get_model()   # gate at 90 m/s, as when the table was measured
     seen, report = {}, []
     for fw, rw in itertools.product((0., 30.), (0., 30.)):
         for rf, rr in ((250., 0.), (100., -300.), (100., 400.), (500., -300.), (500., 400.)):
