@@ -18,8 +18,9 @@ pytestmark = [needs_ac, pytest.mark.slow]
 
 @pytest.fixture
 def cfg_156():
-    """The spec's §1 table was measured with 15.6 kN m of brake torque (Jad's reading), gate off for the box corners; the default config is restored."""
-    cfg = AcCarConfig(brake_torque_total_Nm=15600., gate='off')
+    """The spec's §1 table was measured with 15.6 kN m of brake torque and Jad's turbo law 'ac' (758 kW), gate off for the box corners; the default
+    config is restored. The table checks the translator, so it keeps the conditions it was measured under."""
+    cfg = AcCarConfig(brake_torque_total_Nm=15600., gate='off', turbo='ac')
     ac.register(cfg, strict=True)
     yield cfg
     ac.register(AcCarConfig(), strict=True)

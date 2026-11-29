@@ -48,3 +48,23 @@ def install_ctrl_turbo0(pt, turbo, folder=None):
         return min(cap, float(np.interp(rpm, rpm_lut[:, 0], rpm_lut[:, 1])) * float(np.interp(pt.gear + 1, gear_lut[:, 0], gear_lut[:, 1]))) * pt.pedal ** gamma
     pt._boost_target = target
     return pt
+
+
+def full_throttle_axle_force(pt, speed_mps, folder=None):
+    """Best-gear full-pedal driving force at the wheels [N] at a steady speed with the ctrl_turbo0 boost (the QSS engine limit of the AC car):
+    accar.powertrain.full_throttle_axle_force with the boost of `install_ctrl_turbo0` (no lag) in place of Jad's steady boost. `pt` = the replica's
+    powertrain dict. Gears over the limiter are skipped; below accar's SLIP_RPM_FLOOR the torque is read at the floor, as accar does."""
+    from accar.powertrain import SLIP_RPM_FLOOR
+    rpm_lut, gear_lut = ctrl_turbo0_laws(folder)
+    tb, r_w = pt['turbo'], float(pt['wheel_radius_m'])
+    cap = min(tb['wastegate'] or tb['max_boost'], tb['max_boost'])
+    curve = np.asarray(pt['engine_curve'], float)
+    best = 0.
+    for i, ratio in enumerate(np.asarray(pt['gears'], float) * float(pt['final'])):
+        rpm = speed_mps / r_w * ratio * 60 / (2 * np.pi)
+        if rpm > pt['limiter_rpm']:
+            continue
+        b = min(cap, float(np.interp(rpm, rpm_lut[:, 0], rpm_lut[:, 1])) * float(np.interp(i + 1, gear_lut[:, 0], gear_lut[:, 1])))
+        torque = float(np.interp(max(rpm, SLIP_RPM_FLOOR), curve[:, 0], curve[:, 1])) * (1. + b)
+        best = max(best, torque * ratio * float(pt['efficiency']) / r_w)
+    return best

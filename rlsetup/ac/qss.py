@@ -3,7 +3,7 @@
 `ocd_lap.qss_lap.lap_time` has no `overrides` hand-over for the whole pass and takes the engine limit from the stock TUM Powertrain
 (`qss_lap.machine_limit`, imported at module level, so the AC powertrain patch never reaches it). Here the g-g-v is measured with
 `overrides = fixed replica keys + ac_overrides(setup)` on the AC car, the speeds are 15..90 m/s with friction-ellipse exponent 2, and the engine
-limit is the best-gear full-pedal force of the AC engine from `accar.powertrain.full_throttle_axle_force` with STEADY boost (no turbo lag):
+limit is the best-gear full-pedal force of the AC engine with the config's boost law (ctrl_turbo0 by default, rlsetup.ac.turbo) and no turbo lag:
 optimistic, as in AC_CAR_check §4. The setup is snapped first when the config says so (O3), so the QSS of a setup is the QSS of the setup that is driven.
 
 `measure_ggv` and `lap_time` mirror the signatures and return keys of `qss_lap.measure_ggv` / `qss_lap.lap_time` that rlsetup uses.
@@ -37,10 +37,15 @@ def measure_ggv(setup, speeds=None, *, overrides=None, car=CAR_NAME, slip_limit=
                                brake_torque_Nm=cfg.brake_torque_total_Nm if brake_torque_Nm is None else brake_torque_Nm)
 
 
-def machine_limit(pt, params, speeds):
-    """Engine-limited acceleration [m/s2] per speed: AC engine at full pedal, steady boost, best gear, no drag (qss_lap.machine_limit's role)."""
+def machine_limit(pt, params, speeds, turbo=None):
+    """Engine-limited acceleration [m/s2] per speed: AC engine at full pedal, steady boost, best gear, no drag (qss_lap.machine_limit's role).
+    `turbo` default = the config's law: 'ctrl_turbo0' takes the ctrl_turbo0.ini boost (rlsetup.ac.turbo), the others Jad's steady boost."""
     from accar.powertrain import full_throttle_axle_force
+    from .turbo import full_throttle_axle_force as ctrl_force
+    law = active_config().turbo if turbo is None else turbo
     m = params[P + 'mass_vehicle_kg']
+    if law == 'ctrl_turbo0':
+        return np.array([ctrl_force(pt, v) / m for v in speeds])
     return np.array([full_throttle_axle_force(pt, v, turbo='steady', wheel_radius_m=pt['wheel_radius_m']) / m for v in speeds])
 
 

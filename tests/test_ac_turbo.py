@@ -67,3 +67,17 @@ def test_the_laws_come_from_the_f1modell_file_and_the_probe_shares_them():
     assert not rpm_lut.flags.writeable
     other = replica.ctrl_turbo0_laws()
     assert np.array_equal(other[0], rpm_lut) and np.array_equal(other[1], gear_lut)
+
+
+def test_qss_engine_limit_follows_turbo_law():
+    from rlsetup.ac import qss, sources
+    from rlsetup.ac.translate import load_car
+    sources.ensure_accar()
+    pt = load_car().powertrain
+    params = {qss.P + 'mass_vehicle_kg': 800.}
+    v = [20., 40., 60., 80.]
+    ctrl = qss.machine_limit(pt, params, v, turbo='ctrl_turbo0')
+    jad = qss.machine_limit(pt, params, v, turbo='ac')
+    assert (ctrl > 0).all() and (ctrl < jad).all()
+    p_kw = ctrl[-1] * 800. * 80. / 1e3          # wheel power at 80 m/s, best gear
+    assert 400. < p_kw < 560.

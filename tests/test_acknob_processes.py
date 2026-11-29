@@ -23,7 +23,7 @@ def test_in_process_is_deterministic_and_uses_the_ac_backend(in_process):
     assert [r['hash'] for r in again] == [r['hash'] for r in in_process]
     assert in_process[0]['hash'] != in_process[1]['hash']                 # the setup is felt
     assert all(r['backend'] == 'AcSetupBackend' for r in in_process)
-    assert 85.0 < in_process[0]['qss_lap_s'] < 86.5                        # 85.77 s at 7.8 kN m
+    assert 87.5 < in_process[0]['qss_lap_s'] < 89.5                        # 88.44 s at 7.8 kN m, ctrl_turbo0 (85.79 s with Jad's 'ac' law)
 
 
 @pytest.mark.parametrize('method', ['spawn', 'forkserver'])
