@@ -149,18 +149,24 @@ def abs_suspected(kappa_front_max, cfg):
 
 
 # --- power -----------------------------------------------------------------------------------------------------------------------
-def wot_segment(t, v, acc, brake, *, min_acc=.95, max_brake=.05):
-    """(first, last) index of the first run of samples at full throttle and no brake (the acceleration phase); ValueError if there is none."""
+def wot_segment(t, v, acc, brake, *, min_acc=.95, max_brake=.05, max_gap=2):
+    """(first, last) index of the longest run of samples at full throttle and no brake (the acceleration phase); ValueError if there is none.
+    Gaps of up to max_gap samples inside the run are bridged: AC's automatic gearbox cuts the throttle for about one sample (0.04 s) at every
+    upshift (probe 29 Nov 2026), which would otherwise split the phase at the first shift."""
     t, v, acc, brake = (np.asarray(x, float) for x in (t, v, acc, brake))
     ok = (acc >= min_acc) & (brake <= max_brake)
     idx = np.flatnonzero(ok)
     if len(idx) < 5:
         raise ValueError('no full-throttle phase in the trace')
-    a = int(idx[0])
-    b = a
-    while b + 1 < len(t) and ok[b + 1]:
-        b += 1
-    return a, b
+    best, a = None, int(idx[0])
+    for prev, cur in zip(idx[:-1], idx[1:]):
+        if cur - prev - 1 > max_gap or brake[prev + 1:cur].max(initial=0.) > max_brake:
+            if best is None or prev - a > best[1] - best[0]:
+                best = (a, int(prev))
+            a = int(cur)
+    if best is None or int(idx[-1]) - a > best[1] - best[0]:
+        best = (a, int(idx[-1]))
+    return best
 
 
 def time_to_speeds(t, v, speeds_kmh):

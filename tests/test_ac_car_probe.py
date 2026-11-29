@@ -117,6 +117,20 @@ def test_wot_segment_and_times():
         fits.wot_segment(t, v, np.zeros_like(t), np.zeros_like(t))
 
 
+def test_wot_segment_bridges_upshift_throttle_cuts():
+    # AC auto gearbox: one-sample throttle cut at each upshift; a short launch blip before must not win
+    t, v = accel_trace(14.)
+    n = len(t)
+    acc = np.r_[np.zeros(3), np.ones(5), np.zeros(6), np.ones(n - 19), np.zeros(5)]
+    acc[30] = acc[60] = 0.
+    a, b = fits.wot_segment(t, v, acc, np.zeros_like(t))
+    assert (a, b) == (14, n - 6)
+    brake = np.zeros_like(t)
+    brake[60] = 1.  # a braked gap is never bridged
+    a, b = fits.wot_segment(t, v, acc, brake)
+    assert a == 61 or b == 59
+
+
 # --- the track / straight ----------------------------------------------------------------------------------------------------------------
 def test_longest_straight_of_the_stadium_and_the_real_track():
     geo = track.make_geometry(F.stadium(straight=1500.))
