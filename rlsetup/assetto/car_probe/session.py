@@ -9,7 +9,7 @@ import time
 
 import numpy as np
 
-from . import analysis, report, setups as setups_mod, static_fits
+from . import analysis, report, static_fits
 from .config import CAR_NAME, ProbeConfig
 from .control import RELEASED, RunSpec, StraightRun
 from .link import Link, Lost, Teleport, safe_stop
@@ -198,41 +198,52 @@ def wing_spec(cfg):
     return RunSpec('wing', cfg.wing_start_kmh / 3.6, cfg.wing_kmh / 3.6, hold_s=cfg.wing_hold_s, label=f'hold {cfg.wing_kmh:g} km/h')
 
 
-def setup_flow(ctx, plans, result, *, skip_driving=False):
-    """The setup test: for each plan the user loads the file in the game and stays in the garage for the stationary block; for wing plans the user then
-    leaves the garage and the wing run follows. Driving setups first (the default is plan 1), the stationary ones last, so the car stays in the garage
-    for the long list. Returns False if the user stopped after an aborted run."""
+def setup_flow(ctx, plans, result):
+    """The setup test, one file after the other (the order of the plan, the default first). The user loads the file in the game's setup screen and drives out
+    of the garage (the game applies a loaded setup when the car leaves the garage: PLACEHOLDER, not verified); the probe then measures the standing car
+    (`measure_static`), and for the files that also drive (the default and the wing files) teleports it onto the straight for a speed-hold run.
+    Answers at the prompt: Enter = go, 'skip' = leave this file out, 'q' = stop the test. Returns False if the user stopped it (or stopped after an
+    aborted run), True otherwise; a file whose measurement failed is a warning in the result, not an error."""
     cfg = ctx.cfg
-    ordered = [p for p in plans if 'wing' in p.measures] + [p for p in plans if 'wing' not in p.measures]
+    attempts = max(1, cfg.static_attempts)
     default_static = None
-    for plan in ordered:
-        drive = 'wing' in plan.measures and not skip_driving
+    for plan in plans:
         ctx.say('')
-        ctx.say(f'=== setup {plan.n}/{len(plans)}: {plan.tag}  ({plan.filename}) ===')
-        ctx.say('  in the game: go back to the garage (setup screen), press Load, pick ' + plan.filename.replace('.ini', '') + ' and stay in the garage')
-        if ctx.ask('  press Enter when it is loaded (type "skip" to skip this setup): ').strip().lower() == 'skip':
-            result['warnings'].append(f'setup {plan.tag}: skipped by the user')
+        ctx.say(f'=== file {plan.n}/{len(plans)}: {plan.stem}  ({plan.describe()}) ===')
+        ctx.say(f'  in the game: Garage > Setup > Load > {plan.stem} > Drive; stop the car where it stands (pit lane or track)')
+        answer = ctx.ask(f'  press Enter when {plan.stem} is loaded and the car stands still ("skip" = leave this file out, "q" = stop the test): ').strip().lower()
+        if answer == 'q':
+            result['warnings'].append(f'setup test stopped by the user before {plan.stem}')
+            return False
+        if answer == 'skip':
+            result['warnings'].append(f'setup file {plan.stem}: skipped by the user')
             continue
         summary, trace = None, None
-        for attempt in (1, 2):
+        must_change = plan.varies not in (None, 'wing_front')
+        for attempt in range(1, attempts + 1):
             try:
                 summary, trace = measure_static(ctx, f'static-{plan.tag}')
             except (ValueError, Lost) as exc:
-                result['warnings'].append(f'setup {plan.tag}: stationary measurement failed: {exc}')
                 summary, trace = None, None
-                break
+                ctx.say(f'  stationary measurement failed: {exc}')
+                if attempt == attempts or ctx.ask('  Enter = try again (is the car out of the garage and standing?), "skip" = give up on this file: ').strip().lower() == 'skip':
+                    result['warnings'].append(f'setup file {plan.stem}: stationary measurement failed: {exc}')
+                    break
+                continue
             if plan.varies is None:
                 default_static = summary
-            if (attempt == 1 and default_static is not None and plan.varies not in (None, 'wing_front') and not changed(summary, default_static, cfg)):
-                if ctx.ask('  nothing changed against the default: is the setup really loaded? Enter = measure again, "keep" = accept: ').strip().lower() != 'keep':
+            if must_change and default_static is not None and not changed(summary, default_static, cfg) and attempt < attempts:
+                if ctx.ask('  nothing changed against the default: is the file really loaded? Enter = measure again (load it first), "keep" = accept: ').strip().lower() != 'keep':
                     continue
             break
-        result['statics'].append({'tag': plan.tag, 'varies': plan.varies, 'items': plan.items, 'file': plan.filename, 'static': summary, 'trace_n': None if trace is None else trace['n']})
-        if drive:
-            ctx.ask('  now leave the garage (Drive) and stop the car on the track or pit lane, then press Enter: ')
+        if summary is not None and must_change and default_static is not None and not changed(summary, default_static, cfg):
+            result['warnings'].append(f'setup file {plan.stem}: no camber / toe / travel / pitch change against the default: the setup was probably not applied; its fit points are not valid')
+        result['statics'].append({'tag': plan.tag, 'varies': plan.varies, 'items': plan.items, 'changes': plan.changes, 'file': plan.filename, 'static': summary,
+                                  'trace_n': None if trace is None else trace['n']})
+        if plan.drives:
             r = run_straight(ctx, wing_spec(cfg), f'wing-{plan.tag}', setup_tag=plan.tag, wing=plan.items['wing_front'])
             result['runs'].append(r)
-            if r['abort_reason'] and not ctx.ask('  that run was aborted. Continue with the next setup? [y/N]: ').strip().lower().startswith('y'):
+            if r['abort_reason'] and not ctx.ask('  that run was aborted. Continue with the next file? [y/N]: ').strip().lower().startswith('y'):
                 result['errors'].append('stopped after an aborted wing run')
                 return False
     return True

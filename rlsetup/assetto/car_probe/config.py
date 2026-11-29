@@ -7,10 +7,7 @@ Units: seconds, metres, m/s, radians, N (km/h only where the name says so). Ever
 from dataclasses import dataclass, asdict
 
 TESTS = ('brake', 'power', 'setup')
-DEFAULT_TESTS = ('brake', 'power')            # test 3 ('setup') is a STUB in this delivery (TODO: another agent); --execute does not run it
-STUB_TESTS = ('setup',)
-STUB_MESSAGE = ('test 3 (setup clicks: camber / toe / rod / wing) is a STUB: TODO for another agent. The pieces written so far (setups.py, static_fits.py, '
-                'session.setup_flow, analysis.analyze_statics / analyze_wing) are UNTESTED and are not run by --execute.')
+DEFAULT_TESTS = ('brake', 'power')            # test 3 ('setup': camber / toe / rod / wing clicks) is run on request: --tests setup
 SETUP_ITEMS = ('camber', 'toe', 'rod', 'wing')
 CAR_NAME = 'ks_ferrari_sf70h'                  # the AC car the replica describes (static info CarName)
 G = 9.80665                                    # m/s2
@@ -86,15 +83,16 @@ class ProbeConfig:
     # --- stationary measurement ----------------------------------------------------------------------------------------------
     static_samples: int = 50                   # 2 s at 25 Hz
     static_max_s: float = 15.
-    static_speed_mps: float = .05
+    static_speed_mps: float = .05              # PLACEHOLDER: "standing" = horizontal speed below this (the telemetry noise of a car at rest in AC is not measured)
     static_settle_s: float = 1.
-    # --- setup variations (item units of setup.ini; clipped to the item range) ----------------------------------------------------
-    camber_deltas: tuple = (-10., 10.)         # 0.1 deg units around the default
-    toe_front_values: tuple = (0., 100.)       # item range 0..100
+    static_attempts: int = 3                   # a stationary block is repeated (the user is asked) up to this many times per setup file
+    # --- setup variations (item units of setup.ini; snapped to the grid and clipped to the item range; PLACEHOLDER sizes) ---------
+    camber_deltas: tuple = (-10., 10.)         # 0.1 deg units around the default; front and rear change together, opposite ways
+    toe_front_values: tuple = (0., 100.)       # item range 0..100; paired with toe_rear_values (same length, ascending front, descending rear)
     toe_rear_values: tuple = (-100., 100.)     # item range -120..120
     rod_front_deltas: tuple = (-100., 100.)    # 0.1 mm units: +-10 mm
     rod_rear_deltas: tuple = (-150., 150.)
-    wing_front_values: tuple = (20., 24., 30.)  # the default (14) is the baseline run
+    wing_front_values: tuple = (24., 30.)      # the default (14) is the baseline run; 24 = peak of the front-wing CL table, 30 = its plateau (data.py: wing_angle_offset_deg)
     # --- fit thresholds (no effect on the measurements) ----------------------------------------------------------------------------
     discriminate_g: float = .05                # best and second best brake-torque candidates must differ by this rms decel [g] to count as separated
     abs_lock_kappa: float = .2                 # PLACEHOLDER: a front wheel never beyond this slip ratio in a full brake means ABS is suspected

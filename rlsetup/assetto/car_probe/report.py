@@ -135,10 +135,47 @@ def recommendations(fits, cfg):
         ev = (f'mass {_fmt(chk.get("mass_kg"), 1)} kg (replica {chk.get("replica_mass_kg")}), front weight {_fmt(chk.get("front_weight_share"), 3)} (replica {chk.get("replica_front_weight_share")}), '
               f'CG height {_fmt(chk.get("cg_height_m"), 4)} m (replica {chk.get("replica_cg_height_m")}; the file comment reading would be {chk["cg_height_if_file_comment_m"]}), '
               f'rake {_fmt(chk.get("rake_mm"), 1)} mm (replica {chk.get("replica_rake_mm")}), ride heights from attitude {_fmt(chk.get("ride_height_front_mm"), 1)} / {_fmt(chk.get("ride_height_rear_mm"), 1)} mm, '
-              f'default camber {chk["camber_deg"]}')
+              'default camber ' + ', '.join(f'{a} {_fmt(v, 2)} deg' for a, v in chk['camber_deg'].items()))
         out.append(_rec('static checks of the default car', None, 'no parameter', None, 'info', ev, 'check',
                         file='data/ac/replica_f1modell_v2.json', parameter='ocd mass_vehicle_kg / cog.height_m / ac_knobs.cg_location, ride_height_ref_m'))
     return out
+
+
+def _axle_mean(d, axle):
+    ws = ('FL', 'FR') if axle == 'front' else ('RL', 'RR')
+    vals = [d.get(w) for w in ws]
+    return None if any(v is None for v in vals) else sum(vals) / 2
+
+
+def setup_lines(result):
+    """The measured numbers of the setup test, one line per setup file (standing car) and one per wing run: what the answers above rest on."""
+    from .static_fits import DEG, ride_heights_attitude
+    statics = [st for st in result.get('statics', [])]
+    wings = ((result.get('fits') or {}).get('wing') or {}).get('wings') or []
+    if not statics and not wings:
+        return []
+    k = (result.get('fits') or {}).get('constants')
+    L = ['', 'SETUP CLICKS (standing car, means over the last 2 s; camber / toe in deg, ride height from the body attitude in mm)']
+    for st in statics:
+        name = st['file'][:-4]
+        what = ', '.join(f'{i} {v:g}' for i, v in (st.get('changes') or {}).items()) or 'default'
+        s = st.get('static')
+        if not s:
+            L.append(f'- {name} ({what}): no stationary measurement')
+            continue
+        cam = [_axle_mean(s['camber_rad'], a) for a in ('front', 'rear')]
+        toe = [s.get('toe_total_front_rad'), s.get('toe_total_rear_rad')]
+        trav = [_axle_mean(s['travel_m'], a) for a in ('front', 'rear')]
+        h = ride_heights_attitude(s.get('cg_height_m'), s.get('pitch_rad'), k) if k else (None, None)
+        f = lambda v, scale, nd: 'n/a' if v is None else f'{v * scale:.{nd}f}'
+        L.append(f'- {name} ({what}): camber F {f(cam[0], DEG, 2)} R {f(cam[1], DEG, 2)}; toe total F {f(toe[0], DEG, 3)} R {f(toe[1], DEG, 3)}; '
+                 f'travel F {f(trav[0], 1e3, 2)} R {f(trav[1], 1e3, 2)} mm; ride height F {f(h[0], 1e3, 1)} R {f(h[1], 1e3, 1)} mm; pitch {f(s.get("pitch_rad"), DEG, 3)} deg; CG {f(s.get("cg_height_m"), 1e3, 1)} mm')
+    for w in wings:
+        rep = w.get('replica')
+        L.append(f'- wing {w["wing_front_deg"]:g} deg at {_fmt(w.get("speed_kmh"), 0)} km/h: downforce front {_fmt(w.get("downforce_front_N"), 0)} N, rear {_fmt(w.get("downforce_rear_N"), 0)} N, total {_fmt(w.get("downforce_total_N"), 0)} N'
+                 + (f' (replica front {rep["downforce_front_N"]:.0f}, rear {rep["downforce_rear_N"]:.0f})' if rep else '')
+                 + f'; front ride height {_fmt(None if w.get("ride_height_front_m") is None else 1e3 * w["ride_height_front_m"], 1)} mm')
+    return L
 
 
 def summary_text(result):
@@ -174,6 +211,7 @@ def summary_text(result):
             b = r['measured']['bins']
             L.append(f'- full throttle {r["id"]}, acceleration: ' + ', '.join(f'{c:.0f}:{g:.2f}' for c, g in zip(b['center_kmh'], b['mean_g']))
                      + '; upshifts at ' + ', '.join(f'{u["speed_kmh"]:.0f} km/h' for u in r['measured'].get('upshifts', [])))
+    L.extend(setup_lines(result))
     runs = result.get('runs', [])
     if runs:
         L.append('')

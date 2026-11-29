@@ -4,10 +4,13 @@ Tests (--tests brake,power,setup, in this order; default brake,power):
   brake   teleport to the start of the longest straight, full throttle to ~300 km/h, full brake to ~100 km/h; decel vs speed against the replica at the
           brake torques 3900 / 7800 / 15600 N m
   power   the same straight, full throttle from ~100 km/h through the gears; acceleration vs speed against the replica with Jad's turbo law and with ctrl_turbo0.ini
-  setup   STUB (TODO, another agent): the plan lists the setup files, --execute does not run it. Not part of this delivery.
+  setup   camber / toe / rod / wing clicks: the probe writes 11 setup files (from a template the game saved), you load them one by one in the game; the
+          probe reads static camber, toe and ride height from the standing car and the wing at 250 km/h, against the replica's translation (rlsetup/ac/translate.py).
+          `python -m rlsetup.assetto.car_probe --tests setup` (no --execute) prints the exact in-game steps.
 
-Nothing connects or drives without --execute. The aids ABS / TC / stability must be OFF and the automatic gearbox ON (you confirm). Outputs (never
-overwritten): <output>.json (full result with the sample traces), <output>_summary.txt, <output>_trace.jsonl (every packet).
+Nothing connects or drives without --execute. The aids ABS / TC / stability must be OFF and the automatic gearbox ON (you confirm) when the car is driven
+(brake, power, the wing runs of setup). Outputs (never overwritten): <output>.json (full result with the sample traces), <output>_summary.txt,
+<output>_trace.jsonl (every packet).
 """
 import argparse
 import ast
@@ -19,7 +22,7 @@ import sys
 import time
 
 from . import report, session, setups as setups_mod, track as track_mod
-from .config import CAR_NAME, DEFAULT_TESTS, SETUP_ITEMS, STUB_MESSAGE, STUB_TESTS, TESTS, ProbeConfig
+from .config import CAR_NAME, DEFAULT_TESTS, SETUP_ITEMS, TESTS, ProbeConfig
 
 SCHEMA = 'rlsetup.ac.car_probe.v1'
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -54,15 +57,15 @@ def apply_overrides(cfg, pairs):
 
 def build_parser():
     p = argparse.ArgumentParser(prog='python -m rlsetup.assetto.car_probe', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('--tests', default=','.join(DEFAULT_TESTS), help='comma list of brake,power,setup (default brake,power; setup is a stub, not run)')
-    p.add_argument('--setup-items', default=','.join(SETUP_ITEMS), help='setup test items: camber,toe,rod,wing')
+    p.add_argument('--tests', default=','.join(DEFAULT_TESTS), help='comma list of brake,power,setup (default brake,power)')
+    p.add_argument('--setup-items', default=','.join(SETUP_ITEMS), help='setup test items: camber,toe,rod,wing (default all four; without wing the car is not driven)')
     p.add_argument('--execute', action='store_true', help='connect to the game and drive (default: print the plan only)')
     p.add_argument('--host', help='AC host (default AC_HOST, else 127.0.0.1)')
-    p.add_argument('--calibration', type=Path, help='steering calibration JSON of this PC (ac_calibrate.ps1); needed for the moving tests')
-    p.add_argument('--teleport-dir', type=Path, help='folder of the CSP rl_teleport app (AC\\apps\\lua\\rl_teleport); needed for the moving tests')
+    p.add_argument('--calibration', type=Path, help='steering calibration JSON of this PC (ac_calibrate.ps1); needed for the moving and setup tests')
+    p.add_argument('--teleport-dir', type=Path, help='folder of the CSP rl_teleport app (AC\\apps\\lua\\rl_teleport); needed when the car is driven (brake, power, the wing runs of setup)')
     p.add_argument('--output', type=Path, help='result JSON (default runs/windows/ac/car_probe_<stamp>.json; never overwritten)')
     p.add_argument('--track-json', type=Path, help='offline plan only: track data (inspect --include-track report); default runs/ac/ac-track.json if present')
-    p.add_argument('--template', help='setup test: the default setup saved by the game (file path, or a name in the setups folder; default rlprobe_template)')
+    p.add_argument('--template', help='setup test: the default setup saved by the game (file path, or a name in the setups folder; default rlprobe_template; none = partial 15-knob files, unverified to load)')
     p.add_argument('--docs-dir', type=Path, help='the "Assetto Corsa" documents folder (default: detected, or AC_DOCS)')
     p.add_argument('--no-generic', action='store_true', help='setup test: write the setup files only to the track folder, not also to "generic"')
     p.add_argument('--height-m', type=float, help='road height [m] of the straight start for the teleport (default: measured / taken from the car position)')
@@ -83,11 +86,12 @@ def make_plan(args, cfg):
     tests = parse_list(args.tests, TESTS, 'test')
     groups = parse_list(args.setup_items, SETUP_ITEMS, 'setup item')
     docs = args.docs_dir or setups_mod.ac_docs_dir()
-    plan = {'offline_plan': True, 'tests': list(tests), 'stub_tests': [t for t in tests if t in STUB_TESTS], 'config': cfg.to_dict(), 'ac_documents': str(docs), 'steps': []}
+    plan = {'offline_plan': True, 'tests': list(tests), 'config': cfg.to_dict(), 'ac_documents': str(docs), 'steps': []}
     ok, why = replica.available()
     plan['replica'] = {'available': bool(ok and not args.no_replica), 'reason': '' if ok else why}
     track_path = args.track_json or (DEFAULT_TRACK_JSON if DEFAULT_TRACK_JSON.is_file() else None)
-    if {'brake', 'power'} & set(tests):
+    drives = _drives(tests, groups)
+    if drives:
         plan['straight'] = None
         if track_path:
             try:
@@ -104,37 +108,38 @@ def make_plan(args, cfg):
         base, template, template_text = _template_base(args, docs)
         bounds = setups_mod.SetupBounds.load()
         plans = setups_mod.plan_setups(base, cfg, groups, bounds)
-        track = 'ks_barcelona'
-        layout = 'layout_gp'
-        dirs = setups_mod.setup_dirs(CAR_NAME, track, layout, docs, generic=not args.no_generic)
-        plan['setup'] = {'STUB': STUB_MESSAGE, 'template': template, 'base_item_values': base, 'folders': [str(d) for d, _ in dirs], 'folder_note': 'track folder shown for ks_barcelona-layout_gp; the loaded track decides when executing',
-                         'files': [p.to_dict() for p in plans]}
+        dirs = setups_mod.setup_dirs(CAR_NAME, 'ks_barcelona', 'layout_gp', docs, generic=not args.no_generic)
+        plan['setup'] = {'template': template, 'template_found': template_text is not None, 'base_item_values': base, 'folders': [str(d) for d, _ in dirs],
+                         'folder_note': 'track folder shown for ks_barcelona-layout_gp; the loaded track decides when executing', 'files': [p.to_dict() for p in plans],
+                         'drives': [p.stem for p in plans if p.drives]}
+        if 'wing' in groups:
+            plan['steps'].append({'run': 'wing', **session.wing_spec(cfg).to_dict(), 'wings_deg': sorted({p.items['wing_front'] for p in plans if p.drives})})
         try:        # the hard rule, offline: every value of every file inside setup.ini MIN..MAX and on its grid
             plan['setup']['bounds_check'] = {'ok': True, 'source': bounds.source, 'files': len(plans),
                                              'sections_checked': setups_mod.check_all(plans, CAR_NAME, template_text, bounds)}
         except setups_mod.SetupBoundsError as exc:
             plan['setup']['bounds_check'] = {'ok': False, 'source': bounds.source, 'error': str(exc)}
-    plan['requires'] = ['--execute', '--assists-off-confirmed (or YES when asked)', '--at-controls (or GO when asked)'] + (
-        ['--calibration steering.json', '--teleport-dir <AC>\\apps\\lua\\rl_teleport'] if any(s.get('run') for s in plan['steps']) else [])
+    plan['requires'] = ['--execute'] + (['--assists-off-confirmed (or YES when asked)', '--at-controls (or GO when asked)'] if drives else []) + (
+        ['--calibration steering.json'] if drives or 'setup' in tests else []) + (['--teleport-dir <AC>\\apps\\lua\\rl_teleport'] if drives else [])
     plan['outputs'] = ['<output>.json', '<output>_summary.txt', '<output>_trace.jsonl']
     return plan
 
 
+def _drives(tests, groups):
+    """True if the car is driven: the brake and power tests, and the wing runs of the setup test."""
+    return bool({'brake', 'power'} & set(tests)) or ('setup' in tests and 'wing' in groups)
+
+
 def _template_base(args, docs):
     """(base item values, description, template text or None) from the template file if it exists, else the fallback defaults."""
-    cand = None
-    if args.template:
-        t = Path(args.template)
-        cand = t if t.is_file() else next(iter(sorted(Path(docs).glob(f'setups/{CAR_NAME}/*/{args.template}.ini'))), None)
-    if cand is None:
-        cand = next(iter(sorted(Path(docs).glob(f'setups/{CAR_NAME}/*/{setups_mod.TEMPLATE_NAME}.ini'))), None)
-    if cand is not None and Path(cand).is_file():
-        base, notes = setups_mod.template_defaults(Path(cand).read_text(errors='replace'))
-        fb = setups_mod.fallback_defaults()
-        for k, v in fb.items():
+    cand = setups_mod.find_template(args.template, docs, CAR_NAME)
+    if cand is not None:
+        text = setups_mod.read_template(cand)
+        base, notes = setups_mod.template_defaults(text)
+        for k, v in setups_mod.fallback_defaults().items():
             base.setdefault(k, v)
-        return base, f'{cand}' + (f' ({"; ".join(notes)})' if notes else ''), Path(cand).read_text(errors='replace')
-    return setups_mod.fallback_defaults(), 'none: in the game save the default setup as "rlprobe_template" first (else partial files of our 15 knobs, unverified to load)', None
+        return base, f'{cand}' + (f' ({"; ".join(notes)})' if notes else ''), text
+    return setups_mod.fallback_defaults(), 'none yet (do the first IN THE GAME step below; without a template partial files of our 15 knobs are written, unverified to load)', None
 
 
 def plan_text(plan):
@@ -154,20 +159,35 @@ def plan_text(plan):
             L.append(f'- {st["run"]}: teleport at {st["start_mps"] * 3.6:.0f} km/h, full throttle to {st["target_mps"] * 3.6:.0f} km/h, brake pedal {st["brake_pedal"]:g} down to {st["brake_end_mps"] * 3.6:.0f} km/h, stop')
         elif st.get('kind') == 'power':
             L.append(f'- {st["run"]}: teleport at {st["start_mps"] * 3.6:.0f} km/h, full throttle to {st["target_mps"] * 3.6:.0f} km/h (or the end of the straight), brake, stop')
-        elif st.get('kind') == 'wing':
-            L.append(f'- wing runs: front wing {st["wings_deg"]} deg, teleport at {cfg["wing_start_kmh"]:.0f} km/h, hold {st["speed_kmh"]:.0f} km/h for {st["hold_s"]:g} s, stop')
     if plan.get('setup'):
-        su = plan['setup']
-        L += ['', 'TEST 3 IS A STUB (TODO): ' + su['STUB'], f'planned setup files ({len(su["files"])}), template: {su["template"]}', f'  AC documents: {plan["ac_documents"]}', '  folders: ' + '; '.join(su['folders'])]
-        bc = su['bounds_check']
-        L.append(f'  setup.ini check ({bc["source"]}): ' + (f'OK, {bc["sections_checked"]} values in {bc["files"]} files all inside MIN..MAX and on the grid' if bc['ok'] else 'FAILED, --execute would refuse: ' + bc['error']))
-        L.append('  (you load each in the setup screen; static camber / toe / ride height are read in the garage, wings at speed)')
-        for f in su['files']:
-            L.append(f'  {f["file"]}: ' + ('default' if f['varies'] is None else f'{f["varies"]} = {f["value"]:g}'))
+        L += _setup_plan_lines(plan)
     L += ['', 'guards: abort + brake + release on tyres off the track, offset > %.0f m, heading error > %.2f rad, speed > %.0f m/s, no telemetry for %.1f s, run > %.0f s; the pedals are released on every exit'
           % (cfg['max_offset_m'], cfg['max_heading_err_rad'], cfg['max_speed_mps'], cfg['freshness_s'], cfg['max_run_s'])]
     L += ['to run: ' + ' '.join(plan['requires']), 'outputs: ' + ', '.join(plan['outputs'])]
     return '\n'.join(L)
+
+
+def _setup_plan_lines(plan):
+    """The setup test of the offline plan, with the steps the human does in the game."""
+    su, cfg = plan['setup'], plan['config']
+    n, nd = len(su['files']), len(su['drives'])
+    kinds = {}
+    for f in su['files']:
+        kinds[f['varies'] or 'default'] = kinds.get(f['varies'] or 'default', 0) + 1
+    kind_text = ', '.join(f'{v} {k.replace("_", " ")}' for k, v in kinds.items())
+    L = ['', f'TEST 3, SETUP CLICKS: {n} setup files ({kind_text}); template: {su["template"]}',
+         f'  files go to: {"; ".join(su["folders"])}   (AC documents: {plan["ac_documents"]})']
+    L += ['  IN THE GAME, once: Setup screen > reset to the default setup > Save it as "rlprobe_template" (the probe makes all other files from it).',
+          f'  IN THE GAME, for each of the {n} files (the probe names the next one): Garage > Setup > Load > <file> > Drive; let the car stand still; press Enter in the terminal.']
+    if nd:
+        L.append(f'  {nd} of the files ({", ".join(su["drives"])}) also make one short run: the probe teleports the car onto the straight, holds {cfg["wing_kmh"]:.0f} km/h for '
+                 f'{cfg["wing_hold_s"]:g} s and stops it (answer YES / GO at the start; keep the AC window uncovered).')
+    L.append('  then read <output>_summary.txt: static camber / toe per click, ride height per rod unit, wing downforce, each with the AcCarConfig parameter to set.')
+    bc = su['bounds_check']
+    L.append(f'  setup.ini check ({bc["source"]}): ' + (f'OK, {bc["sections_checked"]} values in {bc["files"]} files all inside MIN..MAX and on the grid' if bc['ok'] else 'FAILED, --execute would refuse: ' + bc['error']))
+    for f in su['files']:
+        L.append(f'    {f["file"]}: ' + ('default' if not f['changes'] else ', '.join(f'{k} {v:g}' for k, v in f['changes'].items())) + ('  [+ run]' if 'wing' in f['measures'] else ''))
+    return L
 
 
 # --- execute -----------------------------------------------------------------------------------------------------------------------------
@@ -200,8 +220,7 @@ def execute(args, cfg, *, hooks=None):
     say, ask = hooks.get('say', print), hooks.get('ask', input)
     tests = parse_list(args.tests, TESTS, 'test')
     groups = parse_list(args.setup_items, SETUP_ITEMS, 'setup item')
-    moving = bool({'brake', 'power'} & set(tests))
-    stubs = [t for t in tests if t in STUB_TESTS]
+    drives = _drives(tests, groups)
     stamp = _stamp()
     out = args.output or REPO_ROOT / 'runs' / 'windows' / 'ac' / f'car_probe_{stamp}.json'
     out = Path(out).expanduser()
@@ -221,15 +240,12 @@ def execute(args, cfg, *, hooks=None):
         if not args.no_replica:
             replica_ok, why = replica.available()
             result['replica']['available'], result['replica']['reason'] = bool(replica_ok), why
-        ctx = _preflight(args, cfg, hooks, tests, groups, moving, result, say, ask,
+        ctx = _preflight(args, cfg, hooks, tests, groups, drives, result, say, ask,
                          raw=lambda block, p: (raw.write(json.dumps({'block': block, 'telemetry': p}, allow_nan=False, separators=(',', ':')) + '\n'), raw.flush()))
-        complete = True
-        if moving:
-            complete = session.moving_flow(ctx, tests, result)
-        if stubs:     # TODO(setup test): _setup_test / session.setup_flow exist but are untested; another agent wires them in
-            result['warnings'].append(STUB_MESSAGE)
-            say('NOTE: ' + STUB_MESSAGE)
-        code = 0 if complete and not any(r['abort_reason'] for r in result['runs']) else 2
+        complete = session.moving_flow(ctx, tests, result) if {'brake', 'power'} & set(tests) else True
+        if 'setup' in tests and complete:
+            complete = _setup_test(args, ctx, groups, result, say, ask)
+        code = 0 if complete and not any(r['abort_reason'] for r in result['runs']) and all(st['static'] for st in result['statics']) else 2
     except session.Refused as exc:
         result['errors'].append(f'refused: {exc}')
         say(f'REFUSED: {exc}')
@@ -254,7 +270,9 @@ def execute(args, cfg, *, hooks=None):
 
 
 def _preflight(args, cfg, hooks, tests, groups, moving, result, say, ask, raw):
-    """Confirmations, server and car checks, track and straight, steering map, teleport app; returns the Context."""
+    """Confirmations, server and car checks, track and straight, steering map, teleport app; returns the Context. `moving` = the car is driven (brake,
+    power, the wing runs of the setup test): then the aids confirmation, the 100 / 25 Hz server, the gearbox, the straight and the teleport are needed. The
+    setup test's standing blocks need only the telemetry and the steering calibration (neutral steering while standing)."""
     from ..driving import SteeringMap, Teleporter
     from ..management import ConnectionConfig, ManagementClient
     host = args.host or os.environ.get('AC_HOST') or '127.0.0.1'
@@ -266,8 +284,9 @@ def _preflight(args, cfg, hooks, tests, groups, moving, result, say, ask, raw):
                 raise session.Refused('aids not confirmed off')
             confirmed = True
         if not args.at_controls:
-            if ask('The car will be driven at full throttle up to ~%.0f km/h and braked. There is no watchdog on the server: be at the keyboard, ready to stop AC. Type GO: '
-                   % cfg.brake_target_kmh).strip() != 'GO':
+            what = ('at full throttle up to ~%.0f km/h and braked' % cfg.brake_target_kmh if {'brake', 'power'} & set(tests)
+                    else 'on the straight up to ~%.0f km/h (the wing runs) and braked' % cfg.wing_kmh)
+            if ask(f'The car will be driven {what}. There is no watchdog on the server: be at the keyboard, ready to stop AC. Type GO: ').strip() != 'GO':
                 raise session.Refused('not at the controls')
     if hooks.get('queries'):
         get = lambda name: hooks['queries'][name]
@@ -287,8 +306,8 @@ def _preflight(args, cfg, hooks, tests, groups, moving, result, say, ask, raw):
     if args.calibration:
         steering = SteeringMap(json.loads(Path(args.calibration).read_text()))
         steering.verify(static, server, steering.data['setup_id'])
-    elif moving:
-        raise session.Refused('--calibration steering.json is needed for the moving tests (run platforms\\windows\\ac\\ac_calibrate.ps1 on this PC)')
+    elif moving or 'setup' in tests:
+        raise session.Refused('--calibration steering.json is needed for the moving and setup tests (run platforms\\windows\\ac\\ac_calibrate.ps1 on this PC)')
     geometry = straight = teleport = None
     if moving:
         track = get('get_track_info')
@@ -322,47 +341,42 @@ def _preflight(args, cfg, hooks, tests, groups, moving, result, say, ask, raw):
     return ctx
 
 
-def _setup_test(args, cfg, ctx, groups, result, say, ask):
-    """TODO(setup test, STUB): UNTESTED and not called by `execute`. Write the setup files, then run the flow. Returns False if the user stopped."""
+def _setup_test(args, ctx, groups, result, say, ask):
+    """Test 3: find the template (or ask the user to save one in the game), write the setup files (all values checked against setup.ini before the first is
+    written), then run `session.setup_flow`. Returns False if the user stopped the test."""
+    cfg = ctx.cfg
     ident = result['identity']
+    car = ident['car'] or CAR_NAME
     docs = args.docs_dir or setups_mod.ac_docs_dir()
-    dirs = setups_mod.setup_dirs(ident['car'] or CAR_NAME, ident['track'], ident['layout'], docs, generic=not args.no_generic)
+    dirs = setups_mod.setup_dirs(car, ident['track'], ident['layout'], docs, generic=not args.no_generic)
+    tpath = setups_mod.find_template(args.template, docs, car, dirs)
     template_text = None
-    tpath = None
-    if args.template and Path(args.template).is_file():
-        tpath = Path(args.template)
-    else:
-        for d, exists in dirs:
-            cand = Path(d) / f'{args.template or setups_mod.TEMPLATE_NAME}.ini'
-            if cand.is_file():
-                tpath = cand
-                break
     if tpath is None:
-        ans = ask(f'No template setup found. In the game open the setup screen, reset to the car\'s default, Save as "{setups_mod.TEMPLATE_NAME}" in the track folder, then press Enter '
+        ans = ask(f'No template setup found. In the game open the setup screen, reset to the car\'s default, Save as "{setups_mod.TEMPLATE_NAME}", then press Enter '
                   '(type "partial" to use our 15-knob files instead: UNVERIFIED that the game loads them): ').strip().lower()
         if ans != 'partial':
-            for d, exists in dirs:
-                cand = Path(d) / f'{setups_mod.TEMPLATE_NAME}.ini'
-                if cand.is_file():
-                    tpath = cand
-                    break
+            tpath = setups_mod.find_template(args.template, docs, car, dirs)
             if tpath is None:
-                raise session.Refused(f'template {setups_mod.TEMPLATE_NAME}.ini not found in {[str(d) for d, _ in dirs]}')
+                raise session.Refused(f'template {args.template or setups_mod.TEMPLATE_NAME}.ini not found in {[str(d) for d, _ in dirs]} or any other folder of {car}')
     if tpath is not None:
-        template_text = tpath.read_text(errors='replace')
+        template_text = setups_mod.read_template(tpath)
         base, notes = setups_mod.template_defaults(template_text)
         for k, v in setups_mod.fallback_defaults().items():
             base.setdefault(k, v)
         result['warnings'].extend(f'template: {n}' for n in notes)
+    else:
+        base = setups_mod.fallback_defaults()
+        result['warnings'].append('setup files are our partial 15-knob text (no template): UNVERIFIED that the game loads them')
     bounds = setups_mod.SetupBounds.load()
     plans = setups_mod.plan_setups(base, cfg, groups, bounds)
     try:       # Ibrahim's rule: all values inside setup.ini MIN..MAX and on its grid, asserted for ALL files before the first is written
-        n_checked = setups_mod.check_all(plans, ident['car'] or CAR_NAME, template_text, bounds)
-        written = setups_mod.write_files(plans, ident['car'] or CAR_NAME, dirs, template_text, bounds)
+        n_checked = setups_mod.check_all(plans, car, template_text, bounds)
+        written = setups_mod.write_files(plans, car, dirs, template_text, bounds)
     except setups_mod.SetupBoundsError as exc:
         raise session.Refused(f'{exc}\n  (the template is the default setup saved by the game: a value off the grid there must be moved in the game and the template saved again)')
-    result['setup_files'] = {'template': str(tpath) if tpath else None, 'bounds_check': {'ok': True, 'source': bounds.source, 'sections_checked': n_checked, 'files': len(plans)}, 'base_item_values': base, 'folders': [str(d) for d, _ in dirs], 'written': written,
-                             'plans': [p.to_dict() for p in plans], 'mode': written[0]['mode'] if written else None}
+    result['setup_files'] = {'template': str(tpath) if tpath else None, 'bounds_check': {'ok': True, 'source': bounds.source, 'sections_checked': n_checked, 'files': len(plans)},
+                             'base_item_values': base, 'folders': [str(d) for d, _ in dirs], 'written': written, 'plans': [p.to_dict() for p in plans],
+                             'mode': written[0]['mode'] if written else None}
     say(f'AC documents: {docs}')
     say(f'setup.ini check: {n_checked} values in {len(plans)} files inside MIN..MAX and on the grid (checked before writing)')
     say('setup files written to: ' + '; '.join(str(d) for d, _ in dirs))

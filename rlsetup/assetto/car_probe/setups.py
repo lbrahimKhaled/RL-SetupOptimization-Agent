@@ -1,5 +1,8 @@
 """The setup files of the setup test: which items are varied, the file text, and where the game's setups folder is.
 
+The plan is 11 files with the defaults of ProbeConfig: the default, 2 camber files (front and rear camber change together, in opposite directions, so the
+two axles stay separable), 2 toe files (the same), 4 rod files (one axle at a time: the pitch of the body then tells which axle moved), 2 wing files.
+
 Items and units are the knobs of rlsetup.ac.knobs (setup.ini of F1MODELL): camber 0.1 deg, toe 0.01 mm of steering-rod shift, rod 0.1 mm,
 wing deg. A file stores the spinner position of every item (`ACSetup.saved_value`: the index from MIN in STEP for SHOW_CLICKS=2 items, the value
 for SHOW_CLICKS=0 items). The base of every file is a TEMPLATE, the default setup saved once by the game (all items, as the game writes them);
@@ -30,18 +33,36 @@ TAG = {'camber_front': 'camF', 'camber_rear': 'camR', 'toe_front': 'toeF', 'toe_
 @dataclass(frozen=True)
 class SetupPlan:
     n: int
-    tag: str                      # e.g. 'camF_m10'
-    varies: str                   # probe item name, None for the default
-    value: float                  # item value of the varied item (item units), None for the default
-    items: dict                   # probe item -> item value (every varied item of this setup, default values for the others)
+    tag: str                      # e.g. 'cam_Fm10_Rp10'
+    varies: str                   # None for the default; a probe item ('rod_front', 'wing_front') or a group varied on both axles ('camber', 'toe')
+    value: float                  # item value of the varied item (item units); None for the default and for the two-axle groups
+    items: dict                   # probe item -> item value (every item of this setup: the base values except the changed ones)
     measures: tuple               # ('static',) or ('static', 'wing')
+    changes: dict = field(default_factory=dict)      # the items that differ from the base setup
+
+    @property
+    def stem(self):
+        return f'{PREFIX}{self.n:02d}_{self.tag}'
 
     @property
     def filename(self):
-        return f'{PREFIX}{self.n:02d}_{self.tag}.ini'
+        return self.stem + '.ini'
+
+    @property
+    def drives(self):
+        return 'wing' in self.measures
+
+    def describe(self):
+        """'default' or 'camber front -36, rear -9' (item units)."""
+        if not self.changes:
+            return 'default'
+        names = {'camber_front': 'camber front', 'camber_rear': 'rear', 'toe_front': 'toe front', 'toe_rear': 'rear', 'rod_front': 'rod front', 'rod_rear': 'rod rear',
+                 'wing_front': 'front wing'}
+        return ', '.join(f'{names[i]} {v:g}' for i, v in self.changes.items())
 
     def to_dict(self):
-        return {'n': self.n, 'tag': self.tag, 'varies': self.varies, 'value': self.value, 'items': self.items, 'measures': list(self.measures), 'file': self.filename}
+        return {'n': self.n, 'tag': self.tag, 'varies': self.varies, 'value': self.value, 'items': self.items, 'changes': self.changes, 'measures': list(self.measures),
+                'file': self.filename}
 
 
 # --- setup.ini bounds and grid (the hard rule) ---------------------------------------------------------------------------------------
@@ -268,43 +289,68 @@ def fallback_defaults():
 
 
 # --- the plan --------------------------------------------------------------------------------------------------------------------
-def _clip(knob, v):
-    return min(max(v, knob.ac_min), knob.ac_max)
-
-
-def _fmt(v):
-    s = f'{v:g}'.replace('-', 'm').replace('.', 'p')
-    return s
+def _sgn(v):
+    """Signed number for a file name: m10 / p10 / 0 (no '-' or '+' in a name)."""
+    return ('m' if v < 0 else 'p' if v > 0 else '') + f'{abs(v):g}'.replace('.', 'd')
 
 
 def plan_setups(base, cfg, groups=('camber', 'toe', 'rod', 'wing'), bounds=None):
-    """The ordered list of SetupPlan: the default first, then each requested item varied alone. A varied value is snapped to the grid of its setup.ini item
-    and clipped to MIN..MAX (`bounds` = SetupBounds, loaded from the repo's F1MODELL setup.ini if None); a variation that lands on the default or on an
-    earlier variation of the same item is dropped. The base values are NOT touched: a base off the grid is caught by `write_files`."""
+    """The ordered list of SetupPlan: the default first, then the variations of each requested group.
+
+    camber / toe: the two axles change in the SAME file, in opposite directions (file 1: front low, rear high; file 2: front high, rear low), so a file is
+    one measurement for both axles and the two axles are not collinear (the wheel-order check of static_fits needs that). rod: one axle at a time (the body
+    pitch then says which axle moved). wing: the front wing alone, each file also drives. A value is snapped to the grid of its setup.ini item and clipped
+    to MIN..MAX (`bounds` = SetupBounds, loaded from the repo's F1MODELL setup.ini if None); a file that leaves every changed item at its base value, or
+    repeats an earlier one, is dropped. The base values are NOT touched: a base off the grid is caught by `write_files`."""
     bounds = SetupBounds.load() if bounds is None else bounds
     unknown = set(groups) - set(GROUP)
     if unknown:
         raise ValueError(f'unknown setup item group(s) {sorted(unknown)}; choose from {sorted(GROUP)}')
-    plans = [SetupPlan(1, 'default', None, None, dict(base), ('static', 'wing'))]
-    values = {'camber_front': [base['camber_front'] + d for d in cfg.camber_deltas], 'camber_rear': [base['camber_rear'] + d for d in cfg.camber_deltas],
-              'toe_front': list(cfg.toe_front_values), 'toe_rear': list(cfg.toe_rear_values),
-              'rod_front': [base['rod_front'] + d for d in cfg.rod_front_deltas], 'rod_rear': [base['rod_rear'] + d for d in cfg.rod_rear_deltas],
-              'wing_front': list(cfg.wing_front_values)}
-    for group in ('camber', 'toe', 'rod', 'wing'):
-        if group not in groups:
-            continue
-        for item in GROUP[group]:
-            ib = bounds.item(KNOB[ITEMS[item]].sections[0])
-            seen = [base[item]]
-            for raw in values[item]:
-                v = float(ib.snap(raw))
-                if any(abs(v - s) < 1e-9 for s in seen):
-                    continue
-                seen.append(v)
-                items = dict(base)
-                items[item] = v
-                plans.append(SetupPlan(len(plans) + 1, f'{TAG[item]}_{_fmt(v)}', item, v, items, ('static', 'wing') if item == 'wing_front' else ('static',)))
+    snap = lambda item, raw: float(bounds.item(KNOB[ITEMS[item]].sections[0]).snap(raw))
+    plans, seen = [SetupPlan(1, 'default', None, None, dict(base), ('static', 'wing') if 'wing' in groups else ('static',))], set()
+
+    def add(tag, varies, changes, measures=('static',)):
+        key = tuple(sorted(changes.items()))
+        if all(abs(v - base[i]) < 1e-9 for i, v in changes.items()) or key in seen:
+            return
+        seen.add(key)
+        plans.append(SetupPlan(len(plans) + 1, tag, varies, next(iter(changes.values())) if len(changes) == 1 else None, {**base, **changes}, measures, dict(changes)))
+
+    if 'camber' in groups:
+        ds = sorted(cfg.camber_deltas)
+        for k, d in enumerate(ds):
+            dr = ds[len(ds) - 1 - k]
+            add(f'cam_F{_sgn(d)}_R{_sgn(dr)}', 'camber', {'camber_front': snap('camber_front', base['camber_front'] + d), 'camber_rear': snap('camber_rear', base['camber_rear'] + dr)})
+    if 'toe' in groups:
+        fv, rv = sorted(cfg.toe_front_values), sorted(cfg.toe_rear_values)
+        if len(fv) != len(rv):
+            raise ValueError(f'toe_front_values and toe_rear_values must have the same length (they are paired in one file each): {fv} / {rv}')
+        for k, f in enumerate(fv):
+            r = rv[len(rv) - 1 - k]
+            add(f'toe_F{_sgn(f)}_R{_sgn(r)}', 'toe', {'toe_front': snap('toe_front', f), 'toe_rear': snap('toe_rear', r)})
+    if 'rod' in groups:
+        for item, deltas in (('rod_front', cfg.rod_front_deltas), ('rod_rear', cfg.rod_rear_deltas)):
+            for d in sorted(deltas):
+                add(f'{TAG[item]}_{_sgn(d)}', item, {item: snap(item, base[item] + d)})
+    if 'wing' in groups:
+        for w in sorted(cfg.wing_front_values):
+            add(f'wing_{w:g}', 'wing_front', {'wing_front': snap('wing_front', w)}, ('static', 'wing'))
     return plans
+
+
+def read_template(path):
+    """Text of a template file with its line endings kept (Path.read_text would turn the game's CRLF into LF); a UTF-8 BOM is dropped."""
+    return Path(path).read_bytes().decode('utf-8-sig', errors='replace')
+
+
+def find_template(name, docs, car, dirs=()):
+    """Path of the template (the default setup saved by the game) or None. `name`: a file path, or a name (default TEMPLATE_NAME) looked up as `<name>.ini` in
+    `dirs` first (the folders of the loaded track and generic), then in every folder of the car's setups."""
+    if name and Path(name).is_file():
+        return Path(name)
+    stem = name or TEMPLATE_NAME
+    cands = [Path(d) / f'{stem}.ini' for d, _ in dirs] + sorted(Path(docs).glob(f'setups/{car}/*/{stem}.ini'))
+    return next((c for c in cands if c.is_file()), None)
 
 
 # --- file text ------------------------------------------------------------------------------------------------------------------

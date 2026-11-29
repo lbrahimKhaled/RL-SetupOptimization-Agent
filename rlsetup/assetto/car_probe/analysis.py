@@ -124,9 +124,10 @@ def analyze_statics(result, cfg, consts, warnings):
     default = next((s for s in statics if s.get('varies') is None), statics[0])
     out['checks'] = static_fits.static_checks(default['static'], consts)
     out['n_setups'] = len(statics)
+    asked = result.get('setup_items') or ('camber', 'toe', 'rod', 'wing')       # only the groups the test was asked for can be short of points
     for name in ('camber', 'toe'):
         for axle, res in out[name].items():
-            if isinstance(res, dict) and res.get('n_points', 0) < 3:
+            if name in asked and isinstance(res, dict) and res.get('n_points', 0) < 3:
                 warnings.append(f'{name} {axle}: {res.get("n_points", 0)} setup points (3 expected); the fit is less reliable')
     return out
 
@@ -152,8 +153,8 @@ def analyze_wing(result, cfg, replica_ok, consts, warnings):
     if not wings:
         return None
     if replica_ok:
-        for w in wings:
-            replica_by_wing[w] = replica.hold_speed(w, target)
+        for w, s in wings.items():                       # the replica is held at the speed the car really had in the window (downforce goes with v^2)
+            replica_by_wing[w] = replica.hold_speed(w, s['speed_mps'] if s.get('speed_mps') else target)
     out = static_fits.fit_wing(wings, replica_by_wing or None, consts)
     if replica_ok:
         out['offset'] = _wing_offset(wings, target, replica)

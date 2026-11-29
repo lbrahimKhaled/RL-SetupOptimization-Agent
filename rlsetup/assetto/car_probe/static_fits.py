@@ -69,18 +69,36 @@ def _axle(d, kind, axle):
 
 
 def _records(statics, item):
-    """The stationary records of the default setup and of the setups that vary `item` (each tag carries `varies`)."""
-    return [r for r in statics if r.get('varies') in (None, item) and r.get('static')]
+    """The stationary records of the default setup and of the setups that vary `item`: alone ('rod_front') or together with the other axle in one file
+    (varies = the group, 'camber' / 'toe')."""
+    return [r for r in statics if r.get('varies') in (None, item, item.split('_')[0]) and r.get('static')]
+
+
+def cross_terms(x_own, x_other, y):
+    """(b, c) of y = a + b x_own + c x_other by least squares when the design is complete (>= 3 records, the columns independent), else None. With the
+    two axles changed together in opposite directions (the plan of setups.plan_setups) 3 records are exact: c is how much THIS axle's measurement moves with the
+    OTHER axle's item, which is 0 unless the wheel order or the item mapping is wrong."""
+    x_own, x_other, y = (np.asarray(v, float) for v in (x_own, x_other, y))
+    ok = np.isfinite(x_own) & np.isfinite(x_other) & np.isfinite(y)
+    if ok.sum() < 3:
+        return None
+    A = np.c_[np.ones(ok.sum()), x_own[ok], x_other[ok]]
+    if np.linalg.matrix_rank(A) < 3:
+        return None
+    coef = np.linalg.lstsq(A, y[ok], rcond=None)[0]
+    return float(coef[1]), float(coef[2])
 
 
 def fit_camber(statics, nominal=.1):
     """Camber per axle against the item value: free slope and intercept, and the intercept with the slope fixed at `nominal` deg per unit (the
-    code-backed 0.1 deg per 0.1-deg unit); the sign of the telemetry convention is taken from the free slope. Per-wheel slopes show the wheel order:
-    a front item must move FL / FR and leave RL / RR alone."""
+    code-backed 0.1 deg per 0.1-deg unit); the sign of the telemetry convention is taken from the free slope. Per-wheel slopes and `cross_slope` show the
+    wheel order: a front item must move FL / FR and leave RL / RR alone (`wheel_order_ok`)."""
     out = {}
     for axle in ('front', 'rear'):
+        other = 'rear' if axle == 'front' else 'front'
         recs = _records(statics, f'camber_{axle}')
         x = [r['items'][f'camber_{axle}'] for r in recs]
+        x_other = [r['items'][f'camber_{other}'] for r in recs]
         y = [None if _axle(r['static'], 'camber_rad', axle) is None else _axle(r['static'], 'camber_rad', axle) * DEG for r in recs]
         slope, icpt, rms, n = fit_line(x, y)
         res = {'n_points': n, 'units': x, 'camber_deg': y, 'slope_deg_per_unit': slope, 'intercept_deg': icpt, 'rms_deg': rms, 'nominal_slope_deg_per_unit': nominal}
@@ -90,11 +108,15 @@ def fit_camber(statics, nominal=.1):
             ok = [(u, c) for u, c in zip(x, y) if c is not None]
             res['offset_deg_at_nominal_slope'] = float(np.mean([sign * c - nominal * u for u, c in ok]))
             res['slope_ratio_to_nominal'] = abs(slope) / nominal
-            other = 'rear' if axle == 'front' else 'front'
             ys = [_axle(r['static'], 'camber_rad', other) for r in recs]
             s_other, _, _, _ = fit_line(x, [None if v is None else v * DEG for v in ys])
             res['other_axle_slope_deg_per_unit'] = s_other
-            res['wheel_order_ok'] = bool(s_other is None or abs(s_other) < .25 * abs(slope))
+            cross = cross_terms(x, x_other, y)
+            if cross is not None:
+                res['own_slope_two_variable'], res['cross_slope_deg_per_unit'] = cross
+                res['wheel_order_ok'] = bool(abs(cross[1]) < .25 * abs(cross[0]))
+            else:
+                res['wheel_order_ok'] = bool(s_other is None or abs(s_other) < .25 * abs(slope))
             res['per_wheel_slope'] = {}
             for w in (('FL', 'FR') if axle == 'front' else ('RL', 'RR')):
                 s_w, _, _, _ = fit_line(x, [None if r['static']['camber_rad'][w] is None else r['static']['camber_rad'][w] * DEG for r in recs])
