@@ -96,3 +96,9 @@ Changes, each with its mechanism [C]:
 5. Brake torque: settled in game on 29 Nov (light-pedal runs, 7800 N m, high confidence; runs/windows/ac/car_probe_20261129_170656_analysis_summary.txt). Not open any more; `CALIBRATION_STATUS` in data.py should say so.
 6. Split point: 930 m, as R6b (lead's default, the recommendation).
 7. Names: run `bcn_ac_f4b`, setup `bcn_f1_best_ac` (lead's default).
+
+## 12. Review (rl-architect, 29 Nov): CHANGES-REQUIRED (minor), folded in
+- Code list adds: (5) register `bcn_ac_f4b` and `bcn_ac_f4b_smoke` in `PRESETS` (train_config.py:882-888); (6) brake-torque text in rlsetup/ac/data.py (:34, CALIBRATION_STATUS :101-102) per decision 5, text only (not in `physics_dict()`, caches stay valid).
+- E2 threshold is the literal 90.0 in the preset (no AC QSS call at import time); a pre-launch check asserts 1.086 x QSS-on-line is about 90.0.
+- Setup reader: resolve the .ini against REPO_ROOT (spawn workers), read and check once; it may import SetupBounds from rlsetup/assetto/car_probe/setups.py, which must be committed before launch (strict_provenance).
+- Carry-over checked and fine: fixed obs scales, steer lock 0.314 vs 0.300 (+4.7 %), linear brake map, demo cap 0.603, cache keys carry car / brake / AC digest.
