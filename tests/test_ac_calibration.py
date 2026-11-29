@@ -59,6 +59,24 @@ def test_pair_sort_and_measured_full_domain(sign):
     assert result['angle_rad'][-1] == pytest.approx(.3)
 
 
+def test_full_lock_plateau_drops_repeated_end_points():
+    # This PC (29 Nov 2026): full lock at command 0.5, so 0.5 and 1.0 read the same angle.
+    config = c.CalibrationConfig('host', True)
+    rows = [{'command': v, 'angle_rad': .012 + .3*max(-.5, min(.5, v))/.5} for v in config.phases]
+    rows[4]['angle_rad'] += 2e-6
+    result = c.measured_map(rows, .012, config)
+    assert result['command'] == [-.5, -.25, -.1, 0., .1, .25, .5]
+    assert result['angle_rad'][0] == pytest.approx(-.3) and result['angle_rad'][-1] == pytest.approx(.3)
+
+
+def test_end_point_past_lock_tolerance_still_checked():
+    config = c.CalibrationConfig('host', True)
+    rows = phases(config)
+    rows[4]['angle_rad'] = rows[3]['angle_rad'] - .01  # command 1.0 turns back by more than settling
+    with pytest.raises(ValueError, match='nonmonotonic'):
+        c.measured_map(rows, .012, config)
+
+
 def test_small_probe_not_validated():
     config = c.CalibrationConfig('host')
     assert not c.measured_map(phases(config), .012, config)['validated']
