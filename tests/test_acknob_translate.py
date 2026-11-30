@@ -7,7 +7,7 @@ import math
 import numpy as np
 import pytest
 
-from ac_helpers import needs_ac, f1modell
+from ac_helpers import needs_ac, f1modell, GATE_REFUSED_AT_85
 from ocd_lap import backend as bk
 from ocd_lap import powertrain as stock_powertrain
 from ocd_lap.backend import StartPose
@@ -78,7 +78,7 @@ def test_t1_default_owned_values_equal_the_ac_files(model):
     susp = f1modell('suspensions.ini')
     assert o[S + 'vehicle_spring_stiffness_Npm.front'] == float(susp['FRONT']['SPRING_RATE'])
     assert o[S + 'antirollbar_virtual_spring_stiffness_Npm.rear'] == 2 * float(susp['ARB']['REAR'])
-    assert o[A + 'static_ride_height_front_m'] == -0.045 and o[A + 'static_ride_height_rear_m'] == -0.09
+    assert o[A + 'static_ride_height_front_m'] == -0.0592 and o[A + 'static_ride_height_rear_m'] == -0.077      # change F1: measured static heights (was 45 / 90 mm)
     assert o[S + 'vehicle_damper_coefficient_Nspm.rear'] == float(susp['REAR']['DAMP_BUMP'])
     assert o[S + 'four_way_damper.bump_slow_Nspm.front'] == 3500.0 == float(susp['FRONT']['DAMP_BUMP'])      # dampers are the file values again (O2 revised)
     for ax, sect in (('front', 'HEAVE_FRONT'), ('rear', 'HEAVE_REAR')):
@@ -93,7 +93,7 @@ def test_t1_fresh_aero_fit_reproduces_replica_v2_default(model):
     """A new AeroModel (no cache, no earlier state) gives the stored default aero to float precision; the build is deterministic on this machine."""
     fresh = AeroModel()
     cfg = AcCarConfig()
-    fit = fresh.fit(14., 16., 0.045, 0.09, cfg)
+    fit = fresh.fit(14., 16., 0.0592, 0.077, cfg)
     for t, v in fit['coefficients'].items():
         assert model.default_ocd[A + t] == pytest.approx(v, rel=1e-9, abs=1e-12)
     assert model.default_ocd[A + 'c_d'] == pytest.approx(fit['c_d'], rel=1e-12)
@@ -135,9 +135,9 @@ def expected_changes(name, s, model):
         ax = 'front' if 'front' in name else 'rear'
         out = {S + f'antirollbar_virtual_spring_stiffness_Npm.{ax}': 2 * getattr(s, f'arb_{ax}_Npm')}
     elif name in ('ride_height_front_m', 'ride_height_rear_m'):
-        hf, hr = 0.045 + (s.rod_front_u - 250) * 1e-4, 0.090 + (s.rod_rear_u - 0) * 1e-4
+        hf, hr = 0.0592 + (s.rod_front_u - 250) * 1e-4, 0.077 + (s.rod_rear_u - 0) * 1e-4
         out = {A + 'static_ride_height_front_m': -hf, A + 'static_ride_height_rear_m': -hr,
-               P + 'cog.height_m': 0.2625 + ((hf - 0.045) * (3.58 - model.geometry.cog_to_front_axle_m) + (hr - 0.09) * model.geometry.cog_to_front_axle_m) / 3.58}
+               P + 'cog.height_m': 0.2625 + ((hf - 0.0592) * (3.58 - model.geometry.cog_to_front_axle_m) + (hr - 0.077) * model.geometry.cog_to_front_axle_m) / 3.58}
         out = {k: v for k, v in out.items() if (('front' in k) == ('front' in name) or 'cog' in k)}
         aero = True
     elif name in ('front_wing_deg', 'rear_wing_deg'):
@@ -234,13 +234,13 @@ def test_t2_wing_knobs_move_the_aero_by_ac_model_and_not_the_static_heights(gate
             w.angle = 25.
         if w.key == 'WING_3':
             w.angle = 3.
-    fit = m.fit_ocd(v_kmh=200., rh_f=(0.0, 0.045 + 0.005), rh_r=(0.09 - 0.05, 0.09 + 0.005), order=3)
+    fit = m.fit_ocd(v_kmh=200., rh_f=(0.0, 0.0592 + 0.005), rh_r=(0.077 - 0.05, 0.077 + 0.005), order=3)
     backend = make_backend(env_cfg())
     params, _ = reset_params(backend, ACSetup(wing_front_deg=25., wing_rear_deg=3.))
     for t, v in fit['coefficients'].items():
         assert params[A + t] == pytest.approx(v, rel=1e-9, abs=1e-12)
     assert params[A + 'c_d'] == pytest.approx(fit['c_d'], rel=1e-12)
-    assert params[A + 'static_ride_height_front_m'] == -0.045
+    assert params[A + 'static_ride_height_front_m'] == -0.0592
 
 
 # ---------------------------------------------------------------------------------------------------------------- T3, T4
@@ -326,12 +326,15 @@ def test_t5_wing_angles_of_the_aero_model_are_restored():
 
 # ---------------------------------------------------------------------------------------------------------------- gate (O4)
 def test_gate_default_passes_and_low_front_height_is_refused(model):
-    cfg = AcCarConfig(gate_speed_mps=90.)          # the spec §2.4 heights were measured at 90 m/s (the default gate speed is 85 m/s since 29 Nov)
+    cfg = AcCarConfig()                            # the default gate: 85 m/s, 4 s hold, 0 mm (unchanged by change F1)
     g = accar_mod.ground_contact(ACSetup(), cfg, model)
-    assert g['ok'] and 0.0015 < g['front_m'] < 0.0030 and g['rear_m'] > 0.04               # +2.1 mm front at 90 m/s (spec §2.4)
-    low = ACSetup(rod_front_u=100.)
+    assert g['ok'] and 0.017 < g['front_m'] < 0.024 and 0.038 < g['rear_m'] < 0.046        # +20.4 / +41.7 mm on the 59.2 / 77.0 mm car (front was +2.1 mm at 90 m/s on 45 / 90 mm)
+    low = ACSetup(**GATE_REFUSED_AT_85)            # min front rod + softest front heave + front wing 20
     g = accar_mod.ground_contact(low, cfg, model)
-    assert not g['ok'] and -0.0065 < g['front_m'] < -0.0045                                   # -5.5 mm (spec §2.4)
+    assert not g['ok'] and -0.0025 < g['front_m'] < -0.0005                                  # -1.4 mm
+    # on the new car neither the lowest front rod (+5.4 mm) nor rod + softest heave spring (+1.9 mm) bottoms out at 85 m/s: the wing is needed to be refused
+    assert accar_mod.ground_contact(ACSetup(rod_front_u=100.), cfg, model)['ok']
+    assert accar_mod.ground_contact(ACSetup(rod_front_u=100., heave_spring_front_kNpm=80.), cfg, model)['ok']
     ac.register(AcCarConfig(gate='raise'), strict=True)
     try:
         backend = make_backend(env_cfg())
@@ -352,18 +355,25 @@ def test_gate_default_passes_and_low_front_height_is_refused(model):
 
 
 def test_gate_at_the_heave_spring_ends(model):
-    """O4 x O2: measured at 90 m/s (4 s hold) with every other knob at the AC default. The front heave spring sets the front ride height (default +2.2 mm, softest +0.2 mm,
-    stiffest +8.4 mm), the rear one the rear (+44 .. +57 mm). Each knob alone passes at both ends; both at MIN together touch the ground by 0.06 mm and are refused."""
+    """O4 x O2: measured at 90 m/s (4 s hold, the speed of the spec's §2.4 table; the default gate is 85 m/s) with every other knob at the AC default, on the
+    59.2 / 77.0 mm car (change F1). The front heave spring sets the front ride height (default +15.9 mm, softest +13.3 mm, stiffest +24.6 mm), the rear one the rear
+    (+31 .. +43 mm). Each knob alone, and both at MIN together, pass at the default rods; at the lowest front rod (+2.1 mm) the softest front heave spring
+    pushes the front axle through the ground by 0.3 mm and the setup is refused, the stiffest one passes (+8.7 mm)."""
     cfg, d = AcCarConfig(gate_speed_mps=90.), ACSetup()
     lo_f, hi_f = d.replace(heave_spring_front_kNpm=80.), d.replace(heave_spring_front_kNpm=180.)
     lo_r, hi_r = d.replace(heave_spring_rear_kNpm=70.), d.replace(heave_spring_rear_kNpm=150.)
-    g = {n: accar_mod.ground_contact(s, cfg, model) for n, s in (('lo_f', lo_f), ('hi_f', hi_f), ('lo_r', lo_r), ('hi_r', hi_r))}
+    g = {n: accar_mod.ground_contact(s, cfg, model) for n, s in (('d', d), ('lo_f', lo_f), ('hi_f', hi_f), ('lo_r', lo_r), ('hi_r', hi_r))}
     assert all(v['ok'] for v in g.values())
-    assert 0.0000 < g['lo_f']['front_m'] < 0.0005 and 0.0075 < g['hi_f']['front_m'] < 0.0095 and g['lo_f']['front_m'] < 0.0022 < g['hi_f']['front_m']
-    assert 0.040 < g['lo_r']['rear_m'] < g['hi_r']['rear_m'] < 0.060
+    assert 0.011 < g['lo_f']['front_m'] < 0.016 and 0.022 < g['hi_f']['front_m'] < 0.027 and g['lo_f']['front_m'] < g['d']['front_m'] < g['hi_f']['front_m']
+    assert 0.028 < g['lo_r']['rear_m'] < g['d']['rear_m'] < g['hi_r']['rear_m'] < 0.046
     both = accar_mod.ground_contact(d.replace(heave_spring_front_kNpm=80., heave_spring_rear_kNpm=70.), cfg, model)
-    assert not both['ok'] and -0.0003 < both['front_m'] < 0.0
+    assert both['ok'] and 0.012 < both['front_m'] < 0.016
     assert accar_mod.ground_contact(d.replace(heave_spring_front_kNpm=180., heave_spring_rear_kNpm=150.), cfg, model)['ok']
+    low_rod = d.replace(rod_front_u=100.)
+    assert accar_mod.ground_contact(low_rod, cfg, model)['ok']                              # +2.1 mm: the lowest rod alone passes at 90 m/s
+    soft = accar_mod.ground_contact(low_rod.replace(heave_spring_front_kNpm=80.), cfg, model)
+    stiff = accar_mod.ground_contact(low_rod.replace(heave_spring_front_kNpm=180.), cfg, model)
+    assert not soft['ok'] and -0.0010 < soft['front_m'] < 0.0 and stiff['ok'] and 0.007 < stiff['front_m'] < 0.0105
 
 
 def test_snapping_happens_before_evaluation(gate_off):

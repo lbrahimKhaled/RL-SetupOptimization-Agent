@@ -6,9 +6,9 @@ has no replica file; marked in the output as 'built-in copy'). The replica file 
 import json
 from pathlib import Path
 
-# PLACEHOLDER copy of data/ac/replica_f1modell_v2.json (car_spec, ac_knobs, ocd) of 28 Nov 2026
-BUILT_IN = {'wheelbase_m': 3.58, 'cg_to_front_axle_m': 1.947878, 'cg_to_rear_axle_m': 1.632122, 'ride_height_ref_m': {'front': .045, 'rear': .09},
-            'cg_height_m': .2625, 'mass_kg': 769.25, 'front_weight_share': .4559, 'air_density': 1.2, 'c_d': 1.3622876035348075, 'area_m2': 1., 'source': 'built-in copy'}
+# PLACEHOLDER copy of data/ac/replica_f1modell_v2.json (car_spec, ac_knobs, ocd) of 30 Nov 2026 (change F1: ride_height_ref_m = measured static 59.2 / 77.0 mm, was 45 / 90)
+BUILT_IN = {'wheelbase_m': 3.58, 'cg_to_front_axle_m': 1.947878, 'cg_to_rear_axle_m': 1.632122, 'ride_height_ref_m': {'front': .0592, 'rear': .077},
+            'cg_height_m': .2625, 'mass_kg': 769.25, 'front_weight_share': .4559, 'air_density': 1.2, 'c_d': 1.353379140807733, 'area_m2': 1., 'source': 'built-in copy'}
 
 
 def replica_constants(path=None):

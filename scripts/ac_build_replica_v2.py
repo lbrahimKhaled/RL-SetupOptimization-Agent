@@ -57,7 +57,8 @@ def ac_knobs_section(car, ident, folder):
         # |WBTYRE_STEER.z - mid(WBTYRE_TOP.z, WBTYRE_BOTTOM.z)|: the spec's simple arm formula atan(1e-5 / arm) = 0.0070 / 0.0049 deg per toe unit. Kept for the record;
         # the translator uses AcCarConfig.toe_deg_per_unit_* (kingpin-axis value 0.0067 / 0.0042, docs/research/AC_setup_units.md §2.5)
         'toe_arm_m': {'front': steering_arm('FRONT'), 'rear': steering_arm('REAR')},
-        'ride_height_ref_m': {'front': 0.045, 'rear': 0.090},                            # read in the game with the default setup (accar.to_ocd)
+        # measured static ride heights in the game (probe car_probe_20261129_194239, rake 17.8 mm), docs/research/AC_aero_balance.md; was 0.045 / 0.090 (accar default)
+        'ride_height_ref_m': {'front': 0.0592, 'rear': 0.0770},
         'rod_ref_u': {'front': round(num(susp['FRONT']['ROD_LENGTH']) * 1e4, 6), 'rear': round(num(susp['REAR']['ROD_LENGTH']) * 1e4, 6)},  # file ROD_LENGTH in 0.1 mm
         'provenance': {'accar': ident, 'f1modell_dir': str(folder), 'f1modell_sha256': sources.f1modell_sha256(folder),
                        'builder': 'scripts/ac_build_replica_v2.py', 'config': AcCarConfig().to_dict()},

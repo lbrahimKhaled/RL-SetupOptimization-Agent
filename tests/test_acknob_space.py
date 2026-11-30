@@ -214,7 +214,7 @@ def test_saved_values_follow_the_clicks_mode():
 def test_derived_quantities():
     d = ACSetup().derived(aero=False)
     assert d['K_phi_Nm_per_rad'] == pytest.approx(303545.4, rel=1e-6) and d['chi_front_share'] == pytest.approx(0.7626, abs=2e-4)     # AC_CAR_check §6
-    assert d['rake_m'] == pytest.approx(0.045) and d['ride_height_m'] == {'front': 0.045, 'rear': 0.09}
+    assert d['rake_m'] == pytest.approx(0.0178) and d['ride_height_m'] == {'front': 0.0592, 'rear': 0.077}      # measured static heights (change F1, 30 Nov)
     assert d['toe_per_wheel_deg']['front'] == pytest.approx(50 * 0.0067) and d['toe_per_wheel_deg']['rear'] == pytest.approx(-6 * 0.0042)     # rear: positive item = toe-in (TODO sign)
     assert d['ride_freq_hz']['front'] == pytest.approx(2.554, abs=1e-3)
     assert d['heave_rate_per_hub_Npm'] == {'front': 120000., 'rear': 120000.} and d['axle_heave_rate_Npm'] == {'front': 160000., 'rear': 150000.}

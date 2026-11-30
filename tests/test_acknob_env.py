@@ -3,7 +3,7 @@ import json
 import numpy as np
 import pytest
 
-from ac_helpers import needs_ac
+from ac_helpers import needs_ac, GATE_REFUSED_AT_85
 from ocd_lap import backend as bk, cars, powertrain as stock_powertrain
 from ocd_lap.backend import StartPose
 from ocd_lap.track import Track
@@ -134,7 +134,7 @@ def test_ground_contact_gate_refuses_a_setup_at_reset_in_the_env(prof, track):
     env = DrivingEnv(ac_env_config('Catalunya'), track=track, qss=prof)
     from rlsetup.ac.car import InfeasibleSetup
     with pytest.raises(InfeasibleSetup):
-        env.reset(seed=1, options={'setup': ACSetup(rod_front_u=100.)})
+        env.reset(seed=1, options={'setup': ACSetup(**GATE_REFUSED_AT_85)})       # min front rod + softest front heave + wing 20: front axle -1.4 mm at 85 m/s
     env.reset(seed=1, options={'setup': ACSetup(wing_front_deg=10.)})
 
 

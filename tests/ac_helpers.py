@@ -7,6 +7,11 @@ from rlsetup import ac
 from rlsetup.ac import sources
 
 HAS_AC = ac.available()
+
+# A legal setup (inside setup.ini bounds, on the grid) that truly bottoms out at the default ground-contact gate (85 m/s, 4 s, 0 mm) on the replica with
+# ride_height_ref 59.2 / 77.0 mm (change F1, 30 Nov): front rod at MIN, softest front heave spring, front wing 20 deg -> front axle -1.4 mm after 4 s at 85 m/s.
+# The lowest front rod alone (+5.4 mm) and rod + softest heave spring (+1.9 mm) pass at 85 m/s; before change F1 (45 / 90 mm) the lowest rod alone was refused.
+GATE_REFUSED_AT_85 = dict(rod_front_u=100., heave_spring_front_kNpm=80., wing_front_deg=20.)
 needs_ac = pytest.mark.skipif(not HAS_AC, reason='the AC car needs ocd_lap with the AC CarSpec fields (PYTHONPATH=ocd_first_lap-f1), accar at the '
                                                   'pinned commit and data/ac/replica_f1modell_v2.json (scripts/ac_build_replica_v2.py): '
                                                   + str(ac.car.REGISTER_STATUS.get('reason')))
