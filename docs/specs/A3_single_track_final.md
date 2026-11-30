@@ -472,3 +472,29 @@ C3 style input is constant (median) in A3.
   extended to 3 of 5 repeats; power stated.
 - §9–§11: decisions E5, E6, E7, E9, E10, E14 updated; E16–E19 added; risks and web-research list updated.
 - Unchanged: header questions, §1, §3 (S1), §4 (S2), §8 (S0/S6), §12.
+
+## A3-fix: RL arm after the actor diagnosis (30 Nov 2026; Ibrahim approved A-D; TuRBO and CMA-ES arms unchanged)
+Why: `docs/results/A3_actor_diagnosis.md` (S4b/S5 data, main checkout): r fell to its floor in 4 of 5 repeats (the test compared the best of 8 noisy labels with H's
+label, a minimum of noisy labels: 4/20 successes), the actor added 0.000 s over LCB-ranked ball points, and the ball did not travel (mean distance to start 0.39, TuRBO 0.86).
+Every new `RLConfig` field defaults to the S4b behaviour: method `rl` reproduces S4b (identical evals and production output on the synthetic run, old vs new code). New methods
+`rlfix` (actor slots) and `rlfix_noactor` = `rl.variant_config` presets; every proposal still lies in [-1, 1] and is snapped by `setup_map` as before. Labels: [M] measured, [J] judgement.
+| | config field (S4b -> A3-fix) | rule |
+|---|---|---|
+| A | `radius_ref` h_label -> critic_mean; `r_bounds` (0.1, 0.7) -> (0.25, 1.0) | improved = best NEW label < ensemble-mean lap at H (control (1 + y / 100)) - sigma_seed; x1.5 / x0.5 as before. Floor 0.25 > `actor_dedupe` 0.1 (checked in `variant_config`). |
+| B | `redrive_after` () -> (2, 4) | batches 3 and 5 start with H(16) / H(32) driven again (slot 0, seed of its index = fresh), no duplicate check; 30 new + 2 re-drive of the 32 method slots; H(n) and the hand-over use the mean of its labels. |
+| C | `r0` 0.35 -> 0.5; `min_dist_driven` 0 -> 0.15; `knob_scale` None -> tiers; `actor_feasible_filter` False -> True | candidates and repaired proposals >= 0.15 from every driven setup (S4b: 0.02); infeasible actor outputs dropped, not bisected toward H. |
+| D | `slot_fill` actor -> diverse; `diverse_pool` 64 | no actor is trained; the 4 actor slots hold greedy max-min points among the 64 best-scored feasible ball samples (same lcb_1 score, first = best); the other slots are the best-scored perturbations. Actor objective untouched (no LCB). |
+Reference choice for A (critic mean, not the mean of H's labels) [M, offline replay of the 20 (RL repeat, batch 2-5) centres of S4b, refit as in `begin_batch`, vs the S5 fresh mean of H(n), 4 seeds]:
+reference minus fresh: H's label -0.21 s (rmse 0.25), critic mean -0.09 (rmse 0.17); H's label plus one re-drive label -0.11 (rmse 0.15, simulated). Successes of the old test: label 4/20,
+critic 9/20 (TuRBO's GP-mean test: 9/20), an oracle fresh-mean reference 18/20 (the best of 8 labels is itself ~0.27 s optimistic, so an unbiased reference makes the test almost always true;
+the critic's remaining bias keeps it informative). The mean of labels is not denoised at batches 2 and 4 (H has one label until its re-drive in 3 / 5) [J]. The log keeps `improved_vs_h_label`, `h_mean_after_s` for a post-hoc comparison.
+`knob_scale` [J, PLACEHOLDER, in-sample]: ball semi-axes by |z| of the pooled ridge fit on the 713 reliable S4b labels (bootstrap by setup, magnitudes only, no direction prior): |z| >= 2 (aero_level,
+ride_height, roll share, brake bias, rake, aero front share, lsd drive, roll stiffness) 1.0; 1 <= |z| < 2 (camber rear, toe front, both ride freqs) 0.7; |z| < 1 or no OCD effect (camber front, toe rear,
+lsd coast) 0.4; scaled to RMS 1 (1.20 / 0.84 / 0.48) so r keeps its meaning; ball = |(p - H) / scale| <= r. `r_down` stays 0.5 (the diagnosis suggested 0.8: Ibrahim to say).
+Plan: `rlfix` and `rlfix_noactor`, repeats 0-4, same B = 48, batches, seeds (1000 + 100 r + j), shared batch 1 (cloned from a3_s4b, bit-identical), confirmation rule and S4b protocol, root `runs/a2_pilot/a3_fix`
+(own manifest incl. both full configs). Compared with the stored S4b TuRBO / CMA-ES / RL results, then S5 on seeds 900-909 for the 10 picks (paired with the stored a3_s5 labels of lookup02, native, S4b picks):
+the S5 runner needs a small extension for the new roots (not built yet). Post hoc: the fix was designed after S4b on the same seeds, so a gain over S4b `rl` is a development result, not a pre-registered one;
+the 0.40 s bar and the success rules of §7.5 are not re-opened. Cost: 2 x 5 x 40 = 400 jobs at 110 jobs/h (S4 measured) = 3.6 h (5.0 h at 80/h); S5 picks 100 jobs = 0.9 h; total about 4.5 Mac-h
+(about 6 h with curve re-tests of H(16..40), at most 160 more jobs).
+Smoke (30 Nov, real OCD jobs, repeat 0, batches 1-3, both variants, `--smoke --smoke-batches 3`, root `runs/a2_pilot/a3_fix_smoke`): batch 1 cloned from a3_s4b, 31 new jobs, 0 crashed; the re-drive of H(16) ran in slot 0 of batch 3 on seed 1016 (one job shared by both variants, same setup);
+all proposals >= 0.34 from driven setups and inside [-1, 1]; r went 0.5 -> 0.75 -> 1.0 in both (the new test is easy to pass when H(8) is a weak lookup: watch r_max in S4-fix).
