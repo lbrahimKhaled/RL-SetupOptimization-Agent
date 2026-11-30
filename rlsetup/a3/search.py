@@ -117,11 +117,20 @@ def repair(p, incumbent, feasible_fn, n_bisect=N_BISECT):
     return x0 + lo * (p - x0), {'repaired': True, 't': lo}
 
 
-def assemble_batch(propose, evaluated_p, incumbent, feasible_fn, n=BATCH, max_proposals=MAX_PROPOSALS):
+def assemble_batch(propose, evaluated_p, incumbent, feasible_fn, n=BATCH, max_proposals=MAX_PROPOSALS, forced=(),
+                   dup_tol=DUP_TOL):
     """Ask `propose(k)` -> [(token, p)] until n driveable points: each is repaired toward `incumbent`, a point within
-    DUP_TOL of an evaluated point or of one already accepted is dropped (costs nothing) and replaced by a new proposal.
-    Returns (accepted [{'token', 'proposal_p', 'p', 'repaired', 't'}], log {'proposed', 'repaired', 'duplicates'})."""
+    `dup_tol` of an evaluated point or DUP_TOL of one already accepted is dropped (costs nothing) and replaced by a new
+    proposal. `forced` [{'token', 'p', 'physical'}] are accepted first, as they are, with no repair and no duplicate
+    check (the A3-fix re-drive of the incumbent on a new seed); they count toward n.
+    Returns (accepted [{'token', 'proposal_p', 'p', 'repaired', 't'} (+ 'redrive', 'physical' for forced)], log
+    {'proposed', 'repaired', 'duplicates'} (+ 'forced' when any))."""
     acc, log = [], {'proposed': 0, 'repaired': 0, 'duplicates': 0}
+    for f in forced:
+        acc.append({'token': f['token'], 'proposal_p': list(map(float, f['p'])), 'p': list(map(float, f['p'])),
+                    'repaired': False, 't': 1., 'redrive': True, 'physical': list(map(float, f['physical']))})
+    if forced:
+        log['forced'] = len(acc)
     ev = [np.asarray(x, float) for x in evaluated_p]
     while len(acc) < n:
         if log['proposed'] >= max_proposals:
@@ -130,7 +139,7 @@ def assemble_batch(propose, evaluated_p, incumbent, feasible_fn, n=BATCH, max_pr
             log['proposed'] += 1
             q, info = repair(p, incumbent, feasible_fn)
             log['repaired'] += int(info['repaired'])
-            if is_duplicate(q, ev + [np.asarray(a['p']) for a in acc]):
+            if is_duplicate(q, ev, dup_tol) or is_duplicate(q, [np.asarray(a['p']) for a in acc]):
                 log['duplicates'] += 1
                 continue
             acc.append({'token': tok, 'proposal_p': np.asarray(p, float).tolist(), 'p': q.tolist(), **info})

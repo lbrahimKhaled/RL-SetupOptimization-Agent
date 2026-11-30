@@ -18,9 +18,15 @@ Needs the sf70h_f1 car, and pycma 4.6.0 for cmaes / qsscma:
                                process pool), the zero-driven guesses Z_RL and Z_QSS, and the S4a arm; written once to
                                runs/a2_pilot/a3_s4_prep and verified afterwards. `run` with 'rl' needs it and hashes
                                it (with the §7 bars and rules) into <root>/protocol.json at the first launch.
-Methods: rl (spec §6), cmaes, turbo, local (driven, B = 48) and qsscma (QSS search, 16 driven incl. batch 1).
+Methods: rl (spec §6), cmaes, turbo, local (driven, B = 48) and qsscma (QSS search, 16 driven incl. batch 1);
+A3-fix (spec "A3-fix"): rlfix (RL agent with the A3-fix changes, actor slots) and rlfix_noactor (the same, actor slots
+replaced by diverse far points) = rl.variant_config presets of the one agent. They are driven like rl (prepare outputs
+needed); the incumbent re-drive is a forced slot of batches 3 and 5 (search.assemble_batch `forced`).
 Root: runs/a2_pilot/a3_s4 (smoke: runs/a2_pilot/a3_s3_smoke). State: <root>/state/<method>_r<r>/, round job lists:
 <root>/lists/round_b<b>.json, jobs: <root>/jobs/.
+Extra options: --clone-from ROOT copies the finished job directories of ROOT (same setup, seed and job id: bit-identical
+results) into this root before a round instead of driving them again (the shared batch 1 of an A3-fix root);
+--smoke-batches N sets the smoke budget to N batches (default 2).
 """
 import argparse
 import json
@@ -46,7 +52,7 @@ S4A_RESULT = s1.C.OUT_ROOT.resolve() / 'a3_s4a/s4a_result.json'
 A2_ROUND1 = s1.C.OUT_ROOT.resolve() / 'lists/round1_c234.json'
 A1_SPEC_SOURCE = s1.FINALIZE / 'local_actor/screen.json'       # the A1 delivery (seed 0) used by the A2 local actor
 A1_ANCHOR = 'a1_median_seed0'                                   # the A1 Barcelona proposal used in A2 (S1 D-2 name)
-ALL_METHODS = ('rl',) + baselines.METHODS
+ALL_METHODS = rl.RL_METHODS + baselines.METHODS
 RUNTIME = None                       # rl.Runtime of this process (bound to RL agents after unpickling)
 RL_PREP = None                       # the prepare outputs (QSS rows, arm) when 'rl' runs
 
@@ -71,15 +77,19 @@ def protocol(args, base, prot, batch1):
             'qsscma': {'popsize': baselines.QSSCMA_POPSIZE, 'generations': baselines.QSSCMA_GENERATIONS,
                        'top': baselines.QSSCMA_TOP, 'dedupe': baselines.QSSCMA_DEDUPE},
             'batch1': [{'name': b['name'], 'physical': b['physical']} for b in batch1],
-            **({'s4': s4_protocol()} if 'rl' in args.methods else {})}
+            **({'s4': s4_protocol(args)} if set(rl.RL_METHODS) & set(args.methods) else {})}
 
 
-def s4_protocol():
-    """What the S4 manifest freezes beyond the S3 protocol (spec §6-§7): bars, rules, seeds, the prepare outputs."""
+def s4_protocol(args=None):
+    """What the S4 manifest freezes beyond the S3 protocol (spec §6-§7): bars, rules, seeds, the prepare outputs; with
+    an A3-fix method in `args.methods` also its full RLConfig under 'rl_variants'."""
     from dataclasses import asdict
     from rlsetup.provenance import sha256_file
     prep = read_json(PREP / 'prep.json')
-    return {'bar_s': curves.BAR_S, 'delta_s': curves.DELTA_S, 'claim_min_repeats': curves.CLAIM_MIN_REPEATS,
+    variants = {m: asdict(rl.variant_config(m, rl_config())) for m in rl.RL_METHODS[1:]
+                if args is not None and m in args.methods}
+    return {**({'rl_variants': variants} if variants else {}),
+            'bar_s': curves.BAR_S, 'delta_s': curves.DELTA_S, 'claim_min_repeats': curves.CLAIM_MIN_REPEATS,
             'reach_rule': curves.__doc__, 'curve_seeds': list(curves.CURVE_SEEDS),
             'final_seeds': list(curves.FINAL_SEEDS), 'g_driven': list(curves.G_DRIVEN),
             'g_qsscma': list(curves.G_QSSCMA), 'rl_config': asdict(rl_config()), 'ensemble': asdict(ensemble.EnsembleConfig()),
@@ -94,7 +104,7 @@ def rl_config():
 def budget_of(args, method):
     if method == 'qsscma':
         return search.QSSCMA_B
-    return 2 * search.BATCH if args.smoke else search.B
+    return (getattr(args, 'smoke_batches', 2) * search.BATCH) if args.smoke else search.B
 
 
 # --- OCD side: context, feasibility, batch 1, specs ---------------------------------------------------------------
@@ -200,8 +210,8 @@ class Run:
 
 
 def new_method(name, r, x0, sigma_seed, cma_module=None):
-    if name == 'rl':
-        return rl.RLAgent(r, sigma_seed, RL_PREP['qss_rows'], RL_PREP['config'],
+    if name in rl.RL_METHODS:
+        return rl.RLAgent(r, sigma_seed, RL_PREP['qss_rows'], rl.variant_config(name, RL_PREP['config']),
                           RL_PREP.get('ens_cfg', ensemble.EnsembleConfig())).bind(RUNTIME)
     return baselines.make_method(name, r, x0, sigma_seed, cma_module=cma_module)
 
@@ -244,8 +254,11 @@ def plan_batch(run, b, env, batch1, sigma_seed, qss_fn, cma_module=None):
         else:
             run.load_method(b - 1, 'told')
         run.method.begin_batch(b, st.evals, h['p'])
-        acc, log = search.assemble_batch(run.method.propose, st.evaluated_p(), h['p'], env.feasible)
-        props = [{**a, 'physical': physical_of_p(a['p']), 'source': st.method} for a in acc]
+        forced = run.method.forced() if hasattr(run.method, 'forced') else []
+        acc, log = search.assemble_batch(run.method.propose, st.evaluated_p(), h['p'], env.feasible, forced=forced,
+                                         dup_tol=getattr(run.method, 'dup_tol', search.DUP_TOL))
+        props = [{**a, 'physical': a.get('physical') or physical_of_p(a['p']),
+                  'source': 'redrive' if a.get('redrive') else st.method} for a in acc]
         run.save_method(b, 'proposed')
     else:
         n = search.B - search.BATCH
@@ -291,7 +304,7 @@ def tell_batch(run, b, results):
         keys = {setup_key(x['physical']) for x in props}
         fp = search.final_pick(st.evals, keys)
         st.info['final_pick'] = fp and {k: fp[k] for k in ('key', 'p', 'physical', 'mean_s', 'labels')}
-        if st.method == 'rl' and fp:                   # production output: one actor forward pass at the end
+        if st.method in rl.RL_METHODS and fp:          # production output: one actor forward pass at the end
             run.load_method(search.CONFIRM_BATCH - 1, 'told')
             prod = run.method.finish(st.evals, fp['key'])
             st.info['production'] = prod and dict(prod, physical=physical_of_p(prod['p']))
@@ -306,6 +319,23 @@ def tell_batch(run, b, results):
 # --- commands -----------------------------------------------------------------------------------------------------------
 def root_of(args):
     return Path(args.root) if args.root else (SMOKE_ROOT if args.smoke else ROOT)
+
+
+def clone_jobs(root, src, specs):
+    """Copy the finished job directories (same name = same group, setup, seed and job id) of root `src` that this root
+    lacks. A job is bit-identical wherever it runs (A2 A4/B18), so a copy equals a re-run. Returns the number copied."""
+    import shutil
+    if not src:
+        return 0
+    n = 0
+    for s in specs:
+        a, b = a2_pilot.job_dir(Path(src), s), a2_pilot.job_dir(root, s)
+        if not a2_pilot.done(root, s) and a2_pilot.done(Path(src), s):
+            shutil.copytree(a, b, dirs_exist_ok=True)
+            n += 1
+    if n:
+        print(f'cloned {n} finished jobs from {src}')
+    return n
 
 
 def run_jobs(root, specs, b, protocol_sha, args):
@@ -340,9 +370,10 @@ def cmd_run(args):
     m = s1.freeze_manifest(root / 'protocol.json', [], p, provenance_fn=a2_pilot.provenance, now=a2_pilot.now())
     sig = p['sigma_seed_s']
     runs = [Run(root, mth, r, budget_of(args, mth)) for r in args.repeats for mth in args.methods]
-    qss_fn, pool = (qss_runner(base, root / 'cache', args.procs_max) if {'qsscma', 'rl'} & set(args.methods)
+    uses_rl = bool(set(rl.RL_METHODS) & set(args.methods))
+    qss_fn, pool = (qss_runner(base, root / 'cache', args.procs_max) if uses_rl or 'qsscma' in args.methods
                     else (None, None))
-    if 'rl' in args.methods:
+    if uses_rl:
         bind_rl(env, qss_fn)
     try:
         while True:
@@ -356,6 +387,7 @@ def cmd_run(args):
                 for x in plan_batch(run, b, env, batch1, sig, qss_fn):
                     by_id.setdefault(x['job_id'], env.spec(x['physical'], x['seed']))
             print(f'round b{b}: {len(active)} runs, {len(by_id)} distinct jobs')
+            clone_jobs(root, getattr(args, 'clone_from', None), list(by_id.values()))
             results = run_jobs(root, list(by_id.values()), b, m['manifest_sha256'], args)
             for run, _ in active:
                 tell_batch(run, b, results)
@@ -504,6 +536,8 @@ def main():
     ap.add_argument('cmd', choices=('plan', 'run', 'status', 'curves', 'prepare'))
     ap.add_argument('--root')
     ap.add_argument('--smoke', action='store_true')
+    ap.add_argument('--smoke-batches', type=int, default=2)
+    ap.add_argument('--clone-from')
     ap.add_argument('--methods', nargs='*', default=list(ALL_METHODS), choices=ALL_METHODS)
     ap.add_argument('--repeats', nargs='*', type=int, default=list(range(search.N_REPEATS)))
     ap.add_argument('--procs', type=int, default=8)
