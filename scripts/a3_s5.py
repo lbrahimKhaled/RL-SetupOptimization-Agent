@@ -28,6 +28,13 @@ Needs the sf70h_f1 car:
              what fills a QSS-CMA repeat whose final pick is None (no batch-2 setup with both labels reliable). none =
              the §5 rule (no pick: the repeat is not reached at n = 16 and has no S5-final setup); qss-rank1 = the
              QSS search's rank-1 point of that repeat. Not settled by §7: Ibrahim's call. Part of the manifest hash.
+    --confirm  the A3-confirm re-test (spec "A3-confirm"): the final pick of every rlfix / rlfix_noactor / turbo run of
+             runs/a2_pilot/a3_confirm (repeats 5-9, 15 setups) plus the references lookup02 and native, all on the FRESH
+             seeds 920-929 (search.CONFIRM_S5_SEEDS; smoke: 800-801), root runs/a2_pilot/a3_s5confirm (smoke:
+             a3_s5confirm_smoke), same group / tag / job config / label rule / K* as a3_s5. One list (s5_final). The
+             seeds are checked against every other job directory on disk (env-seed gap, search.seed_clashes) and
+             against the search states. `analyse --confirm` pairs each pick with lookup02 / native of THIS root; the
+             pre-registered table is scripts/a3_confirm_compare.py.
 Bars and rules come from the hashed S4 manifest (a3_s4b/protocol.json, section s4); plan stops if the code's
 constants or the reach-rule text differ from it, or if the two S4 roots disagree on them.
 """
@@ -52,6 +59,9 @@ ROOT, SMOKE_ROOT = OUT / 'a3_s5', OUT / 'a3_s5_smoke'
 FIX_SRC, FIX_ROOT, FIX_SMOKE_ROOT = OUT / 'a3_fix', OUT / 'a3_s5fix', OUT / 'a3_s5fix_smoke'
 FIX_METHODS = ('rlfix', 'rlfix_noactor')                      # A3-fix arms (spec "A3-fix"); 5 repeats each
 SMOKE_FIX_PICKS, SMOKE_FIX_SEEDS = ('pick_rlfix_r0',), (800, 801)
+CONFIRM_SRC, CONFIRM_ROOT, CONFIRM_SMOKE_ROOT = OUT / 'a3_confirm', OUT / 'a3_s5confirm', OUT / 'a3_s5confirm_smoke'
+CONFIRM_REFS = ('lookup02', 'native')                          # references re-labelled on the fresh seeds
+SMOKE_CONFIRM_SETUPS, SMOKE_CONFIRM_SEEDS = ('lookup02', 'pick_rlfix_r5'), (800, 801)
 SOURCE_ROOT = {**{m: S4B for m in s5.DRIVEN}, s5.QSSCMA: S4OLD}
 SMOKE_FINAL_SEEDS, SMOKE_CURVE_SEEDS = (800, 801, 802), (800, 801)
 SMOKE_FINAL_SETUPS = ('native', 'lookup02')
@@ -60,17 +70,23 @@ S4_JOBS_PER_H = 110                  # measured in S4 at 8 processes (~240 s per
 LISTS = ('s5_final', 's5_curve')
 
 
+def confirm_of(args):
+    return bool(getattr(args, 'confirm', False))
+
+
 def root_of(args):
     if args.root:
         return Path(args.root)
+    if confirm_of(args):
+        return CONFIRM_SMOKE_ROOT if args.smoke else CONFIRM_ROOT
     if args.fix:
         return FIX_SMOKE_ROOT if args.smoke else FIX_ROOT
     return SMOKE_ROOT if args.smoke else ROOT
 
 
 def lists_of(args):
-    """The job lists of the root: the A3-fix re-test has the S5-final list only."""
-    return LISTS[:1] if args.fix else LISTS
+    """The job lists of the root: the A3-fix and A3-confirm re-tests have the S5-final list only."""
+    return LISTS[:1] if (args.fix or confirm_of(args)) else LISTS
 
 
 def list_path(root, name):
@@ -110,11 +126,11 @@ def frozen_rules(pb, pold):
     return {k: s4[k] for k in same if k != 'reach_rule'} | {'reach_rule_sha256': s1.sha256_json(s4['reach_rule'])}
 
 
-def load_states(methods=s5.METHODS, source=SOURCE_ROOT):
+def load_states(methods=s5.METHODS, source=SOURCE_ROOT, repeats=range(search.N_REPEATS)):
     from rlsetup.provenance import sha256_file
     states, shas = {}, {}
     for m in methods:
-        for r in range(search.N_REPEATS):
+        for r in repeats:
             path = source[m] / 'state' / f'{m}_r{r}' / 'run.json'
             st = search.RunState.load(path)
             if st.next_batch() is not None:
@@ -280,18 +296,90 @@ def build_fix(args):
     return fspecs, [], protocol
 
 
+def build_confirm(args):
+    """(final specs, [], protocol) of the A3-confirm S5: lookup02 and native plus the final pick of every rlfix /
+    rlfix_noactor / turbo repeat 5-9 of runs/a2_pilot/a3_confirm, on the fresh seeds 920-929, driven as a3_s5 drives its
+    picks (same group, tag, job config, label rule, driver). Everything that makes the job id or the label is read from
+    the stored a3_s5 manifest and the a3_confirm protocol and must agree with the code. Stops if a seed is not clear of
+    the S5 seeds, of every search seed and (outside smoke) of every job directory of another root."""
+    from rlsetup.a2.joblist import make_spec
+    ref, pc = load_protocol(ROOT / 'manifest.json'), load_protocol(CONFIRM_SRC / 'protocol.json')
+    pb = load_protocol(S4B / 'protocol.json')
+    rp, cp = ref['protocol'], pc['protocol']
+    sources, base, _ = s1.load_sources()
+    cfg = s1.scored_config(base, K_STAR, (K_STAR,))
+    code = {'k_star': K_STAR, 'label_rule': s1.LABEL_RULE, 'base_config_sha256': s1.sha256_json(base),
+            'job_config_sha256': s1.sha256_json(cfg), 'dup_tol': search.DUP_TOL}
+    for k, v in code.items():
+        if rp[k] != v:
+            raise SystemExit(f'a3_s5 manifest and the code disagree on {k}')
+    for k in ('k_star', 'label_rule', 'base_config_sha256', 'driver', 'dup_tol'):
+        if cp[k] != rp[k]:
+            raise SystemExit(f'a3_confirm protocol and the a3_s5 manifest disagree on {k}')
+    if cp['methods'] != list(search.CONFIRM_METHODS) or cp['repeats'] != list(search.CONFIRM_REPEATS):
+        raise SystemExit(f'a3_confirm methods / repeats {cp["methods"]} / {cp["repeats"]} are not the pre-registered ones')
+    if cp['confirm']['reserved_confirm_s5_seeds'] != list(search.CONFIRM_S5_SEEDS):
+        raise SystemExit('a3_confirm protocol reserves other S5 seeds than the code')
+    states, shas = load_states(search.CONFIRM_METHODS, {m: CONFIRM_SRC for m in search.CONFIRM_METHODS},
+                               search.CONFIRM_REPEATS)
+    final_seeds = SMOKE_CONFIRM_SEEDS if args.smoke else tuple(search.CONFIRM_S5_SEEDS)
+    search_seeds = {e['seed'] for st in states.values() for e in st.evals}
+    clash = search.seed_clashes(final_seeds, search_seeds | set(search.S5_SEEDS)) if not args.smoke else []
+    if not args.smoke:
+        clash += search.seed_clashes(final_seeds, search.used_job_seeds(OUT, skip_prefixes=('a3_s5confirm',)))
+    if clash:
+        raise SystemExit(f'A3-confirm S5 seeds are not fresh: {sorted(set(clash))[:6]}')
+    refs = references(pb, sources)
+    entries = [{'name': n, 'role': 'reference', 'p': refs[n]['p'], 'physical': refs[n]['physical']}
+               for n in CONFIRM_REFS]
+    nopick = []
+    for m in search.CONFIRM_METHODS:
+        for r in search.CONFIRM_REPEATS:
+            x = states[(m, r)].info.get('final_pick')
+            if x is None:
+                nopick.append(s5.pick_name(m, r))
+            else:
+                entries.append({'name': s5.pick_name(m, r), 'role': 'pick', 'method': m, 'repeat': r, 'key': x['key'],
+                                'in_search_mean_s': x['mean_s'], 'p': list(x['p']), 'physical': list(x['physical'])})
+    setups, alias = s5.dedupe(entries, search.DUP_TOL)
+    fsel = [s for s in setups if not args.smoke or s['name'] in SMOKE_CONFIRM_SETUPS]
+    fspecs = [make_spec(s5.FINAL_GROUP, s['name'], s['physical'], seed, True, cfg,
+                        {'rule': 'A3-confirm S5: reference or final pick of an A3-confirm run on the fresh seeds',
+                         'entries': s['entries']}, s5.FINAL_TAG) for s in fsel for seed in final_seeds]
+    ids = [x['job_id'] for x in fspecs]
+    if len(set(ids)) != len(ids):
+        raise SystemExit('two A3-confirm S5 jobs share a job id')
+    protocol = {
+        'stage': 'A3-confirm S5' + (' smoke' if args.smoke else ''),
+        'spec': 'docs/specs/A3_single_track_final.md "A3-confirm"',
+        'k_star': K_STAR, 'label_rule': s1.LABEL_RULE, 'base_config_sha256': code['base_config_sha256'],
+        'job_config_sha256': code['job_config_sha256'], 'driver': rp['driver'], 'rules': rp['rules'],
+        'dup_tol': search.DUP_TOL, 'final_seeds': list(final_seeds),
+        'seed_rule': {'fresh_seeds': list(search.CONFIRM_S5_SEEDS), 'a3_s5_seeds': list(search.S5_SEEDS),
+                      'env_span': search.ENV_SPAN, 'search_seed_range': [min(search_seeds), max(search_seeds)]},
+        'reference_s5': {'root': str(ROOT), 'manifest_sha256': ref['manifest_sha256']},
+        'methods': {m: str(CONFIRM_SRC) for m in search.CONFIRM_METHODS}, 'repeats': list(search.CONFIRM_REPEATS),
+        'a3_confirm_manifest': pc['manifest_sha256'], 'a3_confirm_states': shas,
+        'entries': [{k: v for k, v in e.items() if k not in ('p', 'physical')} for e in entries],
+        'no_pick': nopick, 'final_setups': setups, 'alias': alias,
+        'smoke_subset': {'final_setups': list(SMOKE_CONFIRM_SETUPS)} if args.smoke else None,
+        'counts': {'final_entries': len(entries), 'final_setups': len(setups),
+                   'final_jobs_full': len(setups) * len(search.CONFIRM_S5_SEEDS), 'final_jobs': len(fspecs)}}
+    return fspecs, [], protocol
+
+
 def provenance():
     from rlsetup.provenance import sha256_file
     return {**a2_pilot.provenance(), 'a3_s5_py_sha256': sha256_file(Path(__file__))}
 
 
 def freeze(root, args):
-    fspecs, cspecs, protocol = (build_fix if args.fix else build)(args)
+    fspecs, cspecs, protocol = (build_confirm if confirm_of(args) else build_fix if args.fix else build)(args)
     now = a2_pilot.now()
     lf = s1.freeze_manifest(list_path(root, 's5_final'), fspecs, {'stage': protocol['stage'], 'list': 's5_final'},
                             provenance_fn=provenance, now=now)
     protocol['lists'] = {'s5_final': lf['manifest_sha256']}
-    if not args.fix:
+    if 's5_curve' in lists_of(args):
         lc = s1.freeze_manifest(list_path(root, 's5_curve'), cspecs, {'stage': protocol['stage'], 'list': 's5_curve'},
                                 provenance_fn=provenance, now=now)
         protocol['lists']['s5_curve'] = lc['manifest_sha256']
@@ -313,9 +401,23 @@ def cmd_plan_fix(args, m, specs):
     print(f"  runs without a final pick: {m['protocol']['no_pick'] or 'none'}")
 
 
+def cmd_plan_confirm(args, m, specs):
+    c = m['protocol']['counts']
+    print(f"A3-confirm S5-final: {c['final_entries']} entries -> {c['final_setups']} setups x "
+          f"{len(m['protocol']['final_seeds'])} seeds {m['protocol']['final_seeds'][0]}-{m['protocol']['final_seeds'][-1]}; "
+          f"full = {c['final_jobs_full']} jobs (~{c['final_jobs_full'] / S4_JOBS_PER_H:.1f} h at {S4_JOBS_PER_H} jobs/h). "
+          f"This root: {len(specs)} jobs. manifest {m['manifest_sha256'][:16]} -> {root_of(args) / 'manifest.json'}")
+    for s in m['protocol']['final_setups']:
+        extra = [e for e in s['entries'] if e != s['name']]
+        print(f"  final {s['name']:<22}{' = ' + ', '.join(extra) if extra else ''}")
+    print(f"  runs without a final pick: {m['protocol']['no_pick'] or 'none'}")
+
+
 def cmd_plan(args):
     root = root_of(args)
     m, specs = freeze(root, args)
+    if confirm_of(args):
+        return cmd_plan_confirm(args, m, specs)
     if args.fix:
         return cmd_plan_fix(args, m, specs)
     c = m['protocol']['counts']
@@ -457,9 +559,14 @@ def text_table(res, counts):
 def analyse_fix(args, m, labels, meta, counts, pending):
     """Per A3-fix pick (S5-final setup): mean label, labelled seeds, clean rate, det full laps (s5.setup_row, as in the
     a3_s5 analysis) and the paired gap g = label(ref) - label(pick) [s] against lookup02 and native from the STORED
-    a3_s5 labels (same seeds; > 0 = pick faster). Fastest-lap metric and the S4b comparison: a3_s5_compare.py."""
+    a3_s5 labels (same seeds; > 0 = pick faster). A3-confirm (--confirm): lookup02 and native are setups of this root
+    on the same fresh seeds (named through the alias map). Fastest-lap metric and the S4b comparison:
+    a3_s5_compare.py / a3_confirm_compare.py."""
     P, seeds = m['protocol'], tuple(m['protocol']['final_seeds'])
-    old_labels = collect(ROOT, load_protocol(ROOT / 'manifest.json'))[0]
+    if confirm_of(args):
+        old_labels = {n: labels.get(P['alias'][n], {}) for n in CONFIRM_REFS}
+    else:
+        old_labels = collect(ROOT, load_protocol(ROOT / 'manifest.json'))[0]
     only = (P.get('smoke_subset') or {}).get('final_setups')
     rows = {}
     for s in P['final_setups']:
@@ -471,14 +578,15 @@ def analyse_fix(args, m, labels, meta, counts, pending):
         row['g_lookup02'] = s5.paired(old_labels.get(s5.BAR_REF, {}), labels.get(n, {}), seeds)
         row['g_native'] = s5.paired(old_labels.get(s5.NATIVE, {}), labels.get(n, {}), seeds)
         rows[n] = row
-    return {'rules': P['rules'], 'final_seeds': list(seeds), 'final_setups': rows, 'alias': P['alias']}
+    return {'rules': P['rules'], 'final_seeds': list(seeds), 'final_setups': rows, 'alias': P['alias'],
+            'ref_source': 'this root' if confirm_of(args) else 'stored a3_s5'}
 
 
 def text_table_fix(res, counts):
-    L = [f"A3-fix S5 analysis  (jobs: {counts['done']} done, {counts['pending']} pending, {counts['failed']} failed"
+    L = [f"{'A3-confirm' if res.get('ref_source') == 'this root' else 'A3-fix'} S5 analysis  (jobs: {counts['done']} done, {counts['pending']} pending, {counts['failed']} failed"
          f"{'' if counts['pending'] == 0 else '; INCOMPLETE'})",
-         'pre-registered label (mean of 7 clean stochastic laps, K*); g = stored a3_s5 label(ref) - label(pick), '
-         '> 0 = faster than ref']
+         f"pre-registered label (mean of 7 clean stochastic laps, K*); g = {res.get('ref_source', 'stored a3_s5')} "
+         'label(ref) - label(pick), > 0 = faster than ref']
     L.append('pick: mean [s], labelled/seeds, clean rate, det full | g vs lookup02 [s] (pairs) | g vs native [s]')
     for n, r in res['final_setups'].items():
         g, gn = r['g_lookup02'], r['g_native']
@@ -493,7 +601,7 @@ def cmd_analyse(args):
     root = root_of(args)
     m = load_protocol(root / 'manifest.json')
     labels, meta, counts, pending = collect(root, m)
-    if args.fix:
+    if args.fix or confirm_of(args):
         res = analyse_fix(args, m, labels, meta, counts, pending)
         res.update(manifest_sha256=m['manifest_sha256'], jobs=counts, complete=counts['pending'] == 0,
                    created_utc=a2_pilot.now(), provenance=provenance())
@@ -517,10 +625,13 @@ def main():
     ap.add_argument('--root')
     ap.add_argument('--smoke', action='store_true')
     ap.add_argument('--fix', action='store_true', help='A3-fix re-test: the 10 rlfix / rlfix_noactor picks')
+    ap.add_argument('--confirm', action='store_true', help='A3-confirm re-test: 15 picks + lookup02, native on 920-929')
     ap.add_argument('--procs', type=int, default=8)
     ap.add_argument('--procs-max', type=int, default=8)
     ap.add_argument('--qsscma-missing-pick', choices=('none', 'qss-rank1'), default='none')
     args = ap.parse_args()
+    if args.fix and args.confirm:
+        ap.error('--fix and --confirm are exclusive')
     {'plan': cmd_plan, 'run': cmd_run, 'status': cmd_status, 'analyse': cmd_analyse}[args.cmd](args)
 
 

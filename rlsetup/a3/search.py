@@ -34,6 +34,12 @@ QSSCMA_B = 16
 N_REPEATS = 5
 SEED0, SEED_STRIDE = 1000, 100
 S5_SEEDS = tuple(range(900, 910))
+# A3-confirm (spec "A3-confirm"): new repeats, the methods run on them and the fresh S5 re-test seeds. 920-929, not
+# 910-919: the fine-tune seeds its ENV_SPAN envs seed + 0..ENV_SPAN-1, so 910-912 would share env seeds with seed 909.
+CONFIRM_REPEATS = tuple(range(N_REPEATS, 2 * N_REPEATS))
+CONFIRM_METHODS = ('rlfix', 'rlfix_noactor', 'turbo')
+CONFIRM_S5_SEEDS = tuple(range(920, 930))
+ENV_SPAN = 4                        # A2 FineTune.n_envs: job seed s seeds its envs s .. s + 3 at the first reset
 DUP_TOL = 0.02                      # p units: closer than this to an evaluated point = the same setup
 STEP_SIGMA = 0.09                   # per-knob step of CMA sigma0 and local random search (norm ~ 0.09 sqrt(15) = 0.35)
 N_BISECT = 10                       # bisection steps of a repair (step fraction resolved to 2^-10)
@@ -45,9 +51,33 @@ def eval_seed(r, j):
     if not (0 <= int(j) < SEED_STRIDE and int(r) >= 0):
         raise ValueError(f'bad (repeat, index) ({r}, {j})')
     s = SEED0 + SEED_STRIDE * int(r) + int(j)
-    if s in S5_SEEDS:
+    if s in S5_SEEDS or s in CONFIRM_S5_SEEDS:
         raise ValueError(f'seed {s} is reserved for S5')
     return s
+
+
+def used_job_seeds(out_root, skip_prefixes=()):
+    """{seed: [root names]} of every job directory `<root>/jobs/<group>_<name>_s<seed>_<id>` (also one level deeper, as
+    in a2_finalize/r5/jobs) under `out_root` (runs/a2_pilot), without the roots whose top directory name starts with one
+    of `skip_prefixes` (the launch's own)."""
+    import re
+    out = {}
+    for jobs in sorted(Path(out_root).glob('*/jobs')) + sorted(Path(out_root).glob('*/*/jobs')):
+        rel = jobs.relative_to(out_root)
+        if rel.parts[0].startswith(tuple(skip_prefixes)):
+            continue
+        for d in jobs.iterdir():
+            m = re.search(r'_s(\d+)_[0-9a-f]{12}$', d.name)
+            if m:
+                out.setdefault(int(m.group(1)), set()).add(rel.parts[0])
+    return {s: sorted(v) for s, v in out.items()}
+
+
+def seed_clashes(new_seeds, used_seeds, span=ENV_SPAN):
+    """Sorted [(new seed, used seed)] pairs closer than `span` (env seeds seed + 0..span-1 would overlap); the empty
+    list = disjoint. Equal seeds clash."""
+    used = sorted(set(int(u) for u in used_seeds))
+    return [(int(n), u) for n in sorted(set(new_seeds)) for u in used if abs(int(n) - u) < span]
 
 
 def optimiser_seed(r):

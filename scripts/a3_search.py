@@ -27,6 +27,13 @@ Root: runs/a2_pilot/a3_s4 (smoke: runs/a2_pilot/a3_s3_smoke). State: <root>/stat
 Extra options: --clone-from ROOT copies the finished job directories of ROOT (same setup, seed and job id: bit-identical
 results) into this root before a round instead of driving them again (the shared batch 1 of an A3-fix root);
 --smoke-batches N sets the smoke budget to N batches (default 2).
+--confirm (spec "A3-confirm", pre-registered): methods rlfix, rlfix_noactor, turbo on the NEW repeats 5-9 (the defaults;
+anything else is refused), root runs/a2_pilot/a3_confirm (smoke: a3_confirm_smoke, repeat 5). Before any job: the
+protocol must equal the frozen a3_fix and a3_s4b protocols in every field except stage, spec, methods and repeats
+(budget too in smoke), and no new fine-tune seed may be within ENV_SPAN of a seed in any other job directory on
+disk. Repeat r uses seeds 1000 + 100 r + j, optimiser seed r + 1, ensemble seeds 10 r + m, as before: nothing is shared
+with repeats 0-4 and nothing is cloned (--clone-from is refused); the methods of one repeat share only their identical
+batch-1 jobs (same setup and seed = one job id).
 """
 import argparse
 import json
@@ -46,6 +53,12 @@ K_STAR = 10_000                      # Ibrahim, 25 Nov 2026 (spec §0b (4))
 GROUP, TAG = 'a3s3', 'a3-s3'
 ROOT = s1.C.OUT_ROOT.resolve() / 'a3_s4'
 SMOKE_ROOT = s1.C.OUT_ROOT.resolve() / 'a3_s3_smoke'
+OUT = s1.C.OUT_ROOT.resolve()
+FIX_ROOT, S4B_ROOT = OUT / 'a3_fix', OUT / 'a3_s4b'                 # the frozen protocols of A3-confirm
+CONFIRM_ROOT, CONFIRM_SMOKE_ROOT = OUT / 'a3_confirm', OUT / 'a3_confirm_smoke'
+CONFIRM_OWN = ('a3_confirm',)       # roots (name prefix) the A3-confirm seed check does not count as "used by others"
+CONFIRM_SKIP = ('stage', 'spec', 'methods', 'repeats', 'confirm')    # protocol fields A3-confirm may differ in
+S4B_SKIP = ('s4.rl_config',)        # the a3_s4b RLConfig predates the A3-fix fields (their defaults = its behaviour); a3_fix has it
 PREP = s1.C.OUT_ROOT.resolve() / 'a3_s4_prep'
 S1_ANALYSIS = s1.ROOT / 'analysis/s1_analysis.json'
 S4A_RESULT = s1.C.OUT_ROOT.resolve() / 'a3_s4a/s4a_result.json'
@@ -78,6 +91,62 @@ def protocol(args, base, prot, batch1):
                        'top': baselines.QSSCMA_TOP, 'dedupe': baselines.QSSCMA_DEDUPE},
             'batch1': [{'name': b['name'], 'physical': b['physical']} for b in batch1],
             **({'s4': s4_protocol(args)} if set(rl.RL_METHODS) & set(args.methods) else {})}
+
+
+def variants_of(p):
+    return (p.get('s4') or {}).get('rl_variants') or {}
+
+
+def protocol_diff(new, ref, skip=CONFIRM_SKIP, require_variants=False):
+    """Fields (dotted names) in which protocol `new` differs from `ref`, ignoring `skip` (also 's4.<field>'). 's4' is
+    compared without its 'rl_variants' (the A3-fix RLConfigs), which are compared per method present in `new`;
+    require_variants: such a method must also exist in `ref`. Both are compared as stored (a JSON round trip: tuples
+    are lists)."""
+    new, ref = json.loads(json.dumps(new)), json.loads(json.dumps(ref))
+    out = []
+    for k in sorted(set(new) | set(ref)):
+        if k in skip:
+            continue
+        if k == 's4':
+            a, b = dict(new.get(k) or {}), dict(ref.get(k) or {})
+            a.pop('rl_variants', None), b.pop('rl_variants', None)
+            out += [f's4.{x}' for x in sorted(set(a) | set(b)) if a.get(x) != b.get(x) and f's4.{x}' not in skip]
+            va, vb = variants_of(new), variants_of(ref)
+            out += [f's4.rl_variants.{m}' for m in sorted(va) if (m in vb or require_variants) and va[m] != vb.get(m)]
+        elif new.get(k) != ref.get(k):
+            out.append(k)
+    return out
+
+
+def confirm_guard(p, smoke=False):
+    """A3-confirm: the protocol `p` of this launch must equal the frozen A3-fix (RLConfigs, ensemble, prepare outputs,
+    everything) and A3-S4b (TuRBO, driver, label rule, K*, batch 1, ...) protocols outside CONFIRM_SKIP. Returns the
+    manifest hashes it was checked against (written into the protocol); SystemExit with the differing fields otherwise."""
+    skip = CONFIRM_SKIP + (('budget',) if smoke else ())
+    found, bad = {}, []
+    for name, root in (('a3_fix', FIX_ROOT), ('a3_s4b', S4B_ROOT)):
+        m = read_json(root / 'protocol.json')
+        if m is None:
+            raise SystemExit(f'A3-confirm: {root / "protocol.json"} missing')
+        if s1.manifest_sha256(m['jobs'], m['protocol']) != m['manifest_sha256']:
+            raise SystemExit(f'A3-confirm: {root / "protocol.json"} does not match its own hash')
+        found[name] = m['manifest_sha256']
+        bad += [f'{name}: {k}' for k in protocol_diff(p, m['protocol'], skip + (S4B_SKIP if name == 'a3_s4b' else ()),
+                                                      require_variants=name == 'a3_fix')]
+    if bad:
+        raise SystemExit('A3-confirm: protocol differs from the frozen A3-fix / S4b protocols in ' + ', '.join(bad))
+    return found
+
+
+def confirm_seed_check(args):
+    """A3-confirm: every fine-tune seed of this launch is at least ENV_SPAN away from every seed of a job directory of
+    any other root (and not an S5 seed); SystemExit with the clashes otherwise. Returns the number of seeds checked."""
+    new = [search.eval_seed(r, j) for r in args.repeats for j in range(search.B)]
+    used = search.used_job_seeds(OUT, skip_prefixes=CONFIRM_OWN)
+    clash = search.seed_clashes(new, set(used) | set(search.S5_SEEDS) | set(search.CONFIRM_S5_SEEDS))
+    if clash:
+        raise SystemExit(f'A3-confirm: fine-tune seeds clash with used ones: {clash[:6]}')
+    return len(new)
 
 
 def s4_protocol(args=None):
@@ -318,7 +387,27 @@ def tell_batch(run, b, results):
 
 # --- commands -----------------------------------------------------------------------------------------------------------
 def root_of(args):
-    return Path(args.root) if args.root else (SMOKE_ROOT if args.smoke else ROOT)
+    if args.root:
+        return Path(args.root)
+    if getattr(args, 'confirm', False):
+        return CONFIRM_SMOKE_ROOT if args.smoke else CONFIRM_ROOT
+    return SMOKE_ROOT if args.smoke else ROOT
+
+
+def resolve_args(args):
+    """Fill the defaults of --methods / --repeats; --confirm restricts them to the pre-registered ones (spec A3-confirm)."""
+    confirm = getattr(args, 'confirm', False)
+    if args.methods is None:
+        args.methods = list(search.CONFIRM_METHODS if confirm else ALL_METHODS)
+    if args.repeats is None:
+        args.repeats = list(search.CONFIRM_REPEATS if confirm else range(search.N_REPEATS))
+    if confirm:
+        bad = [m for m in args.methods if m not in search.CONFIRM_METHODS] + \
+              [r for r in args.repeats if r not in search.CONFIRM_REPEATS]
+        if bad:
+            raise SystemExit(f'--confirm allows methods {search.CONFIRM_METHODS} and repeats {search.CONFIRM_REPEATS} only; '
+                             f'got {bad}')
+    return args
 
 
 def clone_jobs(root, src, specs):
@@ -359,14 +448,26 @@ def run_jobs(root, specs, b, protocol_sha, args):
 
 def cmd_run(args):
     root = root_of(args)
+    confirm = getattr(args, 'confirm', False)
     if args.smoke:
-        args.repeats = [0]
+        args.repeats = [search.CONFIRM_REPEATS[0] if confirm else 0]
+    if confirm and getattr(args, 'clone_from', None):
+        raise SystemExit('--confirm: every job is a new (setup, seed) pair, nothing to clone')
     if {'cmaes', 'qsscma'} & set(args.methods):
         baselines.load_cma()                                   # fail before any job if pycma is missing / not 4.6.0
     sources, base, prot = s1.load_sources()
     env = Env(base, root / 'cache')
     batch1, _ = shared_batch1(env)
     p = protocol(args, base, prot, batch1)
+    if confirm:
+        guard = confirm_guard(p, args.smoke)
+        n_seeds = confirm_seed_check(args)
+        p = {**p, 'stage': 'A3-confirm' + (' smoke' if args.smoke else ''),
+             'spec': 'docs/specs/A3_single_track_final.md "A3-confirm"',
+             'confirm': {'frozen_against_manifest_sha256': guard, 'new_repeats': list(search.CONFIRM_REPEATS),
+                         'old_repeats': list(range(search.N_REPEATS)), 'env_span': search.ENV_SPAN,
+                         'reserved_confirm_s5_seeds': list(search.CONFIRM_S5_SEEDS), 'skipped_fields': list(CONFIRM_SKIP)}}
+        print(f'A3-confirm: protocol equals a3_fix / a3_s4b; {n_seeds} fine-tune seeds clear of every other root')
     m = s1.freeze_manifest(root / 'protocol.json', [], p, provenance_fn=a2_pilot.provenance, now=a2_pilot.now())
     sig = p['sigma_seed_s']
     runs = [Run(root, mth, r, budget_of(args, mth)) for r in args.repeats for mth in args.methods]
@@ -538,12 +639,13 @@ def main():
     ap.add_argument('--smoke', action='store_true')
     ap.add_argument('--smoke-batches', type=int, default=2)
     ap.add_argument('--clone-from')
-    ap.add_argument('--methods', nargs='*', default=list(ALL_METHODS), choices=ALL_METHODS)
-    ap.add_argument('--repeats', nargs='*', type=int, default=list(range(search.N_REPEATS)))
+    ap.add_argument('--confirm', action='store_true', help='A3-confirm: rlfix / rlfix_noactor / turbo on repeats 5-9')
+    ap.add_argument('--methods', nargs='*', default=None, choices=ALL_METHODS)
+    ap.add_argument('--repeats', nargs='*', type=int, default=None)
     ap.add_argument('--procs', type=int, default=8)
     ap.add_argument('--procs-max', type=int, default=8)
     ap.add_argument('--final-extra')
-    args = ap.parse_args()
+    args = resolve_args(ap.parse_args())
     {'plan': cmd_plan, 'run': cmd_run, 'status': cmd_status, 'curves': cmd_curves,
      'prepare': cmd_prepare}[args.cmd](args)
 

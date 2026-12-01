@@ -91,10 +91,11 @@ def welch(a, b, level=.95):
     return d, [d - q, d + q], float(df)
 
 
-def picks_of(P, data, seeds, method, n_rep=search.N_REPEATS):
-    """[summary of the pick of repeat r or None] for r in range(n_rep) (alias: pick -> its S5-final setup)."""
+def picks_of(P, data, seeds, method, n_rep=search.N_REPEATS, repeats=None):
+    """[summary of the pick of repeat r or None] for r in range(n_rep), or in `repeats` (A3-confirm: 5-9); alias: pick ->
+    its S5-final setup."""
     out = []
-    for r in range(n_rep):
+    for r in (range(n_rep) if repeats is None else repeats):
         name = P['alias'].get(s5.pick_name(method, r))
         out.append(summarize(data.get(name, {}), seeds) if name else None)
     return out
