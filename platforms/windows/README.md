@@ -63,3 +63,6 @@ While a run is live, `bench.ps1` skips the CUDA steps, because GPU sharing would
 
 ## Tests
 `python -m pytest -q -m "not slow"` (PYTHONPATH must include ocd_first_lap). On 17 Nov 2026 (e616f94 + Windows fixes, ocd_first_lap `sf70h-f1`): all pass on Windows. Golden rollout digests and the f1_r4 corner-table key are per platform (`tests/platform_golden.py`); the AV-21 QSS cache test skips off the Mac (its key hashes the Mac's `ocd_native` binary). History: `docs/handoff/W1_windows_port.md`.
+
+## A3-confirm on this PC (setup-search confirmation run, Mac to PC hand-over)
+`a3_confirm_chain.ps1` (launch / `-CheckOnly` / `-PlatformCheck`), `stop_a3_confirm.ps1`, and `scripts/a3_confirm_bundle.py|a3_confirm_status.py`. Steps: `docs/handoff/A3_confirm_windows.md`. Not part of the D2 training tooling above; it runs `scripts/a3_*.py` jobs (CPU, one thread per job) and needs `A2_OCD_F1_WORKTREE` (the chain sets it from `OCD_FIRST_LAP`).

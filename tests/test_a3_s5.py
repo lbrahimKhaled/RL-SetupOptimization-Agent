@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from rlsetup.a3 import s5, search, curves
+from rlsetup.a3 import s1, s5, search, curves
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 
@@ -360,4 +360,4 @@ def test_old_s5_plan_still_reproduces_the_stored_manifest(tmp_path):
     import a3_s5
     stored = json.loads((a3_s5.ROOT / 'manifest.json').read_text())
     m, _ = a3_s5.freeze(tmp_path, _args(False))
-    assert m['manifest_sha256'] == stored['manifest_sha256'] and m['protocol']['lists'] == stored['protocol']['lists']
+    assert s1.same_manifest(stored, m) and m['protocol']['lists'] == stored['protocol']['lists']      # same hash, or only paths differ

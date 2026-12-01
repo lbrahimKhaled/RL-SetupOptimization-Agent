@@ -14,6 +14,9 @@ Needs the sf70h_f1 car, and pycma 4.6.0 for cmaes / qsscma:
     status                     per run: batches done, H(n), final pick
     curves [--final-extra F]   S5-curve hook: the H(n) re-test list on seeds 900-903 (written, not run); S5-final
                                setups = every run's final pick (+ the physical vectors in JSON file F)
+    check                      read-only pre-flight of a launch / resume on this machine (environment, ocd_first_lap,
+                               protocol against the stored one, saved states, job ids of the batch in flight, finished
+                               and unfinished jobs); starts no job, writes nothing (--confirm for A3-confirm)
     prepare [--procs-max 8]    before S4, no driven job: the A3 QSS batch (built by rule, hashed, QSS laps on a
                                process pool), the zero-driven guesses Z_RL and Z_QSS, and the S4a arm; written once to
                                runs/a2_pilot/a3_s4_prep and verified afterwards. `run` with 'rl' needs it and hashes
@@ -37,6 +40,7 @@ batch-1 jobs (same setup and seed = one job id).
 """
 import argparse
 import json
+import os
 import pickle
 import sys
 from pathlib import Path
@@ -46,7 +50,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / 'scripts'))
 from rlsetup.a3 import s1, search, baselines, curves, rl, qss3, ensemble     # noqa: E402
-from rlsetup.runs import read_json, write_json   # noqa: E402
+from rlsetup.runs import read_json, write_json, replace_file   # noqa: E402
 import a2_pilot                      # noqa: E402
 
 K_STAR = 10_000                      # Ibrahim, 25 Nov 2026 (spec §0b (4))
@@ -101,8 +105,10 @@ def protocol_diff(new, ref, skip=CONFIRM_SKIP, require_variants=False):
     """Fields (dotted names) in which protocol `new` differs from `ref`, ignoring `skip` (also 's4.<field>'). 's4' is
     compared without its 'rl_variants' (the A3-fix RLConfigs), which are compared per method present in `new`;
     require_variants: such a method must also exist in `ref`. Both are compared as stored (a JSON round trip: tuples
-    are lists)."""
-    new, ref = json.loads(json.dumps(new)), json.loads(json.dumps(ref))
+    are lists). Absolute checkout paths are compared as '<REPO>/<rest>' (rlsetup.a2.paths.normalize): the same frozen
+    protocol on another machine differs only there; a changed value or file hash is still a difference."""
+    from rlsetup.a2.paths import normalize
+    new, ref = normalize(json.loads(json.dumps(new))), normalize(json.loads(json.dumps(ref)))
     out = []
     for k in sorted(set(new) | set(ref)):
         if k in skip:
@@ -270,7 +276,7 @@ class Run:
         self.dir.mkdir(parents=True, exist_ok=True)
         tmp = self.dir / f'method_b{b}_{phase}.pkl.tmp'
         tmp.write_bytes(pickle.dumps(self.method))
-        tmp.replace(self.dir / f'method_b{b}_{phase}.pkl')
+        replace_file(tmp, self.dir / f'method_b{b}_{phase}.pkl')
 
     def load_method(self, b, phase):
         self.method = pickle.loads((self.dir / f'method_b{b}_{phase}.pkl').read_bytes())
@@ -446,6 +452,23 @@ def run_jobs(root, specs, b, protocol_sha, args):
     return out
 
 
+def launch_protocol(args, base, prot, batch1):
+    """(protocol this launch freezes, number of fine-tune seeds checked or None). A3-confirm (--confirm): the protocol is
+    guarded against the frozen a3_fix / a3_s4b protocols and the seeds against the disk (SystemExit on any difference),
+    then given its stage / spec / confirm block."""
+    p = protocol(args, base, prot, batch1)
+    if not getattr(args, 'confirm', False):
+        return p, None
+    guard = confirm_guard(p, args.smoke)
+    n_seeds = confirm_seed_check(args)
+    p = {**p, 'stage': 'A3-confirm' + (' smoke' if args.smoke else ''),
+         'spec': 'docs/specs/A3_single_track_final.md "A3-confirm"',
+         'confirm': {'frozen_against_manifest_sha256': guard, 'new_repeats': list(search.CONFIRM_REPEATS),
+                     'old_repeats': list(range(search.N_REPEATS)), 'env_span': search.ENV_SPAN,
+                     'reserved_confirm_s5_seeds': list(search.CONFIRM_S5_SEEDS), 'skipped_fields': list(CONFIRM_SKIP)}}
+    return p, n_seeds
+
+
 def cmd_run(args):
     root = root_of(args)
     confirm = getattr(args, 'confirm', False)
@@ -458,15 +481,8 @@ def cmd_run(args):
     sources, base, prot = s1.load_sources()
     env = Env(base, root / 'cache')
     batch1, _ = shared_batch1(env)
-    p = protocol(args, base, prot, batch1)
+    p, n_seeds = launch_protocol(args, base, prot, batch1)
     if confirm:
-        guard = confirm_guard(p, args.smoke)
-        n_seeds = confirm_seed_check(args)
-        p = {**p, 'stage': 'A3-confirm' + (' smoke' if args.smoke else ''),
-             'spec': 'docs/specs/A3_single_track_final.md "A3-confirm"',
-             'confirm': {'frozen_against_manifest_sha256': guard, 'new_repeats': list(search.CONFIRM_REPEATS),
-                         'old_repeats': list(range(search.N_REPEATS)), 'env_span': search.ENV_SPAN,
-                         'reserved_confirm_s5_seeds': list(search.CONFIRM_S5_SEEDS), 'skipped_fields': list(CONFIRM_SKIP)}}
         print(f'A3-confirm: protocol equals a3_fix / a3_s4b; {n_seeds} fine-tune seeds clear of every other root')
     m = s1.freeze_manifest(root / 'protocol.json', [], p, provenance_fn=a2_pilot.provenance, now=a2_pilot.now())
     sig = p['sigma_seed_s']
@@ -597,6 +613,120 @@ def cmd_plan(args):
     print(f'{len(rejected)} infeasible skipped; reproduces A2 lookup01-08: {all(v == 0. for v in chk.values())}')
 
 
+def job_inventory(root):
+    """({job id: dir name} finished, [dir names] without a valid result.json) of <root>/jobs. A directory whose
+    result.json is missing or names another job (a job killed mid-run) is unfinished: `run` drives it again from
+    the start, nothing of it is counted."""
+    done, partial = {}, []
+    for d in sorted((root / 'jobs').glob('*')) if (root / 'jobs').is_dir() else []:
+        jid = d.name.rsplit('_', 1)[-1]
+        r = read_json(d / 'result.json') if (d / 'result.json').is_file() else None
+        if r is not None and r.get('job') == jid:
+            done[jid] = d.name
+        else:
+            partial.append(d.name)
+    return done, partial
+
+
+def cmd_check(args):
+    """Read-only pre-flight of a launch or resume on THIS machine (spec "A3-confirm"; for a PC taking over a stopped
+    run): environment and ocd_first_lap, the protocol this launch would freeze against the stored <root>/protocol.json,
+    every run's saved state, the job ids of the batch in flight rebuilt from it, and which jobs are finished or must
+    be driven again. Starts no job and writes nothing under the root (the R5 tables it needs are built in a temporary
+    directory). Exit 1 if any line says FAIL."""
+    import platform
+    import tempfile
+    import ocd_lap
+    from rlsetup import provenance as prov
+    root = root_of(args)
+    bad = []
+
+    def line(ok, what, detail=''):
+        print(f"[{'OK  ' if ok is True else 'NOTE' if ok is None else 'FAIL'}] {what}" + (f': {detail}' if detail else ''),
+              flush=True)
+        if ok is False:
+            bad.append(what)
+
+    stored = read_json(root / 'protocol.json') or {}
+    sprov = stored.get('provenance') or {}
+    line(True, 'platform', f'{platform.platform()} {platform.machine()}, python {platform.python_version()}')
+    pk, spk = prov.package_versions(), sprov.get('packages') or {}
+    line(None, 'packages here / when the manifest was written',
+         ', '.join(f"{k} {v}/{spk.get(k)}" for k, v in pk.items()))
+    here, want = Path(ocd_lap.__file__).resolve().parents[1], Path(s1.C.OCD_F1_WORKTREE).resolve()
+    line(os.path.normcase(str(here)) == os.path.normcase(str(want)), 'jobs import the ocd_lap of this process', f'{here} vs A2_OCD_F1_WORKTREE {want}')
+    ocd = prov.git_state(here)
+    stored_ocd = (sprov.get('ocd_first_lap') or {}).get('commit')
+    line(None if not (stored_ocd and ocd['commit']) else ocd['commit'] == stored_ocd,
+         'ocd_first_lap commit', f"{ocd['commit']} here, {stored_ocd} in the stored manifest")
+    line(None if ocd['commit'] is None else not ocd['dirty'], 'ocd_first_lap has no uncommitted tracked changes',
+         f"dirty {ocd['dirty']}")
+    try:
+        import ocd_native      # noqa: F401
+        line(True, 'ocd_native imports', str(Path(ocd_native.__file__).name))
+    except ImportError as e:
+        line(False, 'ocd_native imports', str(e))
+    line(Path(a2_pilot.PY).exists(), 'interpreter of the job processes', a2_pilot.PY)
+    line(prov.git_state(REPO)['commit'] is not None, 'git works here (jobs record the repo state)',
+         str(prov.git_state(REPO)['commit']))
+    try:
+        sources, base, prot = s1.load_sources()
+        line(True, 'A2 sources (40 R6b jobs) and the pinned driver files', f"{len(sources)} jobs")
+        tmp = tempfile.TemporaryDirectory()                  # the R5 tables are built here, not in the run's cache
+        env = Env(base, tmp.name)
+        from rlsetup.a2 import tables
+        key = tables._key(env.ctx.track, env.ctx.ref, env.ctx.cfg.env, env.ctx.r5_setup)
+        line(None, 'R5 QSS tables of this machine are in the run cache' if (root / 'cache' / f'qss_{key}.npz').exists()
+             else 'R5 QSS tables of this machine are NOT in the run cache',
+             f"cache key {key}, reference line {env.ctx.ref.digest}, track length {float(env.ctx.track.length)!r}; a miss with "
+             'the cache of another machine means this machine\'s reference line differs in the last bits, so the '
+             'tables of every setup are rebuilt here (slower, same protocol)')
+        batch1, _ = shared_batch1(env)
+        p, n_seeds = launch_protocol(args, base, prot, batch1)
+        line(True, 'frozen-protocol guard and seed check', f'{n_seeds} fine-tune seeds clear of every other root'
+             if n_seeds is not None else 'not --confirm')
+        status, diff = s1.check_manifest(root / 'protocol.json', [], p)
+        line({'absent': None, 'identical': True, 'equivalent': True, 'differs': False}[status],
+             f'protocol.json of {root.name}', {'absent': 'not written yet (a launch would write it)',
+                                               'identical': 'the same hash as stored',
+                                               'equivalent': 'same protocol, differing only by checkout paths',
+                                               'differs': 'DIFFERS in ' + ', '.join(diff)}[status])
+    except SystemExit as e:
+        line(False, 'protocol / sources', str(e))
+        raise SystemExit(f'check failed: {bad}')
+    sig = p['sigma_seed_s']
+    runs = [Run(root, mth, r, budget_of(args, mth)) for r in args.repeats for mth in args.methods]
+    if set(rl.RL_METHODS) & set(args.methods):
+        bind_rl(env, None)
+    done, partial = job_inventory(root)
+    line(True, 'finished jobs in the root', f'{len(done)}; unfinished directories to be driven again from scratch: '
+         f'{len(partial)}' + (f' ({", ".join(partial[:3])}{" ..." if len(partial) > 3 else ""})' if partial else ''))
+    for run in runs:
+        b = run.st.next_batch()
+        if b is None:
+            line(True, f'{run.st.method} r{run.st.repeat}', 'complete')
+            continue
+        rec = run.st.batches.get(str(b))
+        if rec is None or rec.get('proposals') is None:
+            line(True, f'{run.st.method} r{run.st.repeat}', f'next batch {b}: proposals not made yet')
+            continue
+        props = plan_batch(run, b, env, batch1, sig, None)             # stored proposals: loads the method, writes nothing
+        ids = [env.spec(x['physical'], x['seed'])['job_id'] for x in props]
+        ok = ids == [x['job_id'] for x in props]
+        line(ok, f'{run.st.method} r{run.st.repeat}', f"batch {b} in flight: {len(props)} proposals, job ids "
+             f"{'reproduced' if ok else 'DIFFER from the stored ones'}; {sum(i in done for i in set(ids))} of "
+             f'{len(set(ids))} distinct jobs finished')
+    for b in sorted(int(f.stem.split('_b')[-1]) for f in (root / 'lists').glob('round_b*.json')) if (root / 'lists').is_dir() else []:
+        lst = read_json(root / 'lists' / f'round_b{b}.json')
+        ids = [s['job_id'] for s in lst['jobs']]
+        line(None, f'round list b{b}', f"{len(ids)} jobs, {sum(i in done for i in ids)} finished, "
+             f"{sum(i not in done for i in ids)} to run")
+    tmp.cleanup()
+    if bad:
+        raise SystemExit(f'check failed: {bad}')
+    print('check passed: nothing was written, no job was started')
+
+
 def cmd_status(args):
     root = root_of(args)
     for path in sorted((root / 'state').glob('*/run.json')):
@@ -634,7 +764,7 @@ def cmd_curves(args):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('cmd', choices=('plan', 'run', 'status', 'curves', 'prepare'))
+    ap.add_argument('cmd', choices=('plan', 'run', 'status', 'curves', 'prepare', 'check'))
     ap.add_argument('--root')
     ap.add_argument('--smoke', action='store_true')
     ap.add_argument('--smoke-batches', type=int, default=2)
@@ -647,7 +777,7 @@ def main():
     ap.add_argument('--final-extra')
     args = resolve_args(ap.parse_args())
     {'plan': cmd_plan, 'run': cmd_run, 'status': cmd_status, 'curves': cmd_curves,
-     'prepare': cmd_prepare}[args.cmd](args)
+     'prepare': cmd_prepare, 'check': cmd_check}[args.cmd](args)
 
 
 if __name__ == '__main__':

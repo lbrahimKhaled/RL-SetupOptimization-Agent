@@ -8,9 +8,10 @@ from dataclasses import dataclass, field, asdict
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 from ..provenance import REPO_ROOT, sha256_file
+from .paths import localize
 
 OCD_F1_WORKTREE = Path(os.environ.get('A2_OCD_F1_WORKTREE', Path.home() / 'Desktop/RESEARCH/ocd_first_lap-f1'))            # car sf70h_f1
 R5_MODEL_DIR = REPO_ROOT / 'models_main/bcn_f1_r5_step7000k/seed0'                          # read-only
@@ -87,7 +88,8 @@ class DriverSource:
         if not self.name.strip():
             raise ValueError('driver.name must not be empty')
         for field_name in ('config_path', 'checkpoint_path'):
-            if not Path(getattr(self, field_name)).is_absolute():
+            v = getattr(self, field_name)       # the path as the writing machine saw it (POSIX or Windows form)
+            if not (PurePosixPath(v).is_absolute() or PureWindowsPath(v).is_absolute()):
                 raise ValueError(f'driver.{field_name} must be an absolute path')
         for field_name in ('config_sha256', 'checkpoint_sha256'):
             if not re.fullmatch('[0-9a-f]{64}', getattr(self, field_name)):
@@ -95,8 +97,8 @@ class DriverSource:
 
     def load_inputs(self) -> tuple[dict, Path]:
         """Validate both artifacts before reading the saved configuration or loading the policy."""
-        config_path = Path(self.config_path)
-        checkpoint = Path(self.checkpoint_path)
+        config_path = localize(self.config_path)       # the stored path itself where it exists, else this checkout's copy
+        checkpoint = localize(self.checkpoint_path)
         config = config_path.read_bytes()
         if hashlib.sha256(config).hexdigest() != self.config_sha256:
             raise ValueError(f'driver config SHA-256 mismatch: {config_path}')

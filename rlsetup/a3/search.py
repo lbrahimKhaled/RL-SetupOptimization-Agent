@@ -23,6 +23,7 @@ import math
 import os
 from pathlib import Path
 import numpy as np
+from ..runs import replace_file
 
 B = 48
 BATCH = 8
@@ -248,7 +249,7 @@ class RunState:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(path.suffix + '.tmp')
         tmp.write_text(json.dumps(asdict(self), indent=1, sort_keys=True, allow_nan=False))
-        os.replace(tmp, path)
+        replace_file(tmp, path)       # os.replace on POSIX; on Windows retried while a status reader has `path` open
 
     @classmethod
     def load(cls, path):

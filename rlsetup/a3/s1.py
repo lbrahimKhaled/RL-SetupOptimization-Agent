@@ -169,9 +169,78 @@ def manifest_sha256(specs, protocol):
     return sha256_json({'jobs': specs, 'protocol': protocol})
 
 
+CRITIC_TOL = 1e-3     # [% gap] q1 / q2 annotation of a job spec: a float32 forward pass differs by ~1e-5 between machines
+
+
+def _diff(a, b, where, out):
+    """Append to `out` the places (dotted names) where JSON values a and b differ (at most 8 are kept)."""
+    if len(out) >= 8:
+        return
+    if isinstance(a, dict) and isinstance(b, dict):
+        for k in sorted(set(a) | set(b), key=str):
+            if k not in a or k not in b:
+                out.append(f'{where}.{k}')
+            else:
+                _diff(a[k], b[k], f'{where}.{k}', out)
+    elif isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        for i, (x, y) in enumerate(zip(a, b)):
+            _diff(x, y, f'{where}[{i}]', out)
+    elif a != b:
+        out.append(where)
+
+
+def manifest_diff(old, new):
+    """Places where two manifests (dicts with 'jobs' and 'protocol') differ other than by where their checkout sits or
+    by the critic's q1 / q2 annotation of a job (rlsetup.a2.paths.normalize; CRITIC_TOL): absolute path strings are
+    compared as '<REPO>/<rest>', the annotation within CRITIC_TOL. [] = the same manifest on another machine. Every
+    other field, job id, seed and physical value is compared exactly."""
+    from ..a2.paths import normalize
+    out = []
+    oj, nj = old['jobs'], new['jobs']
+    if len(oj) != len(nj):
+        return ['jobs (count)']
+    for i, (a, b) in enumerate(zip(oj, nj)):
+        ca, cb = a.get('critic'), b.get('critic')
+        if (ca is None) != (cb is None) or (ca is not None and (set(ca) != set(cb) or any(
+                abs(ca[k] - cb[k]) > CRITIC_TOL for k in ca))):
+            out.append(f'jobs[{i}].critic')
+        _diff(normalize({k: v for k, v in a.items() if k != 'critic'}), normalize({k: v for k, v in b.items() if k != 'critic'}),
+              f'jobs[{i}]', out)
+    _diff(normalize(old['protocol']), normalize(new['protocol']), 'protocol', out)
+    return out
+
+
+def same_manifest(old, new):
+    """True if manifest dicts `old` and `new` (list_hash, manifest_sha256, protocol, jobs) are the same manifest: the same
+    hash, or the same list hash and no `manifest_diff` (another machine's checkout paths / critic digits only)."""
+    return old.get('list_hash') == new.get('list_hash') and (
+        old.get('manifest_sha256') == new.get('manifest_sha256') or not manifest_diff(old, new))
+
+
+def check_manifest(path, specs, protocol):
+    """Read-only twin of `freeze_manifest`: ('absent' | 'identical' | 'equivalent' | 'differs', [places]) for the
+    manifest the arguments would freeze against the one stored at `path`; nothing is written."""
+    from ..a2.joblist import list_hash
+    path = Path(path)
+    if not path.exists():
+        return 'absent', []
+    d = {'list_hash': list_hash(specs), 'manifest_sha256': manifest_sha256(specs, protocol), 'jobs': specs,
+         'protocol': protocol}
+    old = json.loads(path.read_text())
+    if old.get('list_hash') != d['list_hash']:
+        return 'differs', ['list_hash']
+    if old.get('manifest_sha256') == d['manifest_sha256']:
+        return 'identical', []
+    diff = manifest_diff(old, d)
+    return ('differs', diff) if diff else ('equivalent', [])
+
+
 def freeze_manifest(path, specs, protocol, provenance_fn=dict, now=None):
     """Write the manifest once; afterwards only verify it. A manifest with another list hash or manifest sha256 is
-    never overwritten (SystemExit). Returns the stored manifest."""
+    never overwritten (SystemExit). Returns the stored manifest. The stored manifest of another machine still
+    verifies (the new one is built from the same files and code, so it has the same list hash and differs, if at
+    all, by absolute checkout paths and the last digits of the critic annotation; `manifest_diff`): the stored one is
+    returned and its hash stays the identity. Any other difference is refused as before."""
     from ..a2.joblist import list_hash
     from ..runs import write_json
     path = Path(path)
@@ -183,7 +252,8 @@ def freeze_manifest(path, specs, protocol, provenance_fn=dict, now=None):
     if path.exists():
         old = json.loads(path.read_text())
         for k in ('list_hash', 'manifest_sha256'):
-            if old.get(k) != d[k]:
+            if old.get(k) != d[k] and not (k == 'manifest_sha256' and old.get('list_hash') == d['list_hash']
+                                           and not manifest_diff(old, d)):
                 raise SystemExit(f'{path} exists with another {k} ({str(old.get(k))[:12]} != {d[k][:12]}); '
                                  'not overwritten')
         if manifest_sha256(old['jobs'], old['protocol']) != old['manifest_sha256']:

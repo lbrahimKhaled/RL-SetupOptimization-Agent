@@ -390,10 +390,10 @@ def test_old_plans_still_reproduce_their_stored_manifests(tmp_path):
     """The --confirm extension must not change a3_s5 / a3_s5fix: same manifest hashes as the stored roots."""
     stored = json.loads((a3_s5.ROOT / 'manifest.json').read_text())
     m, _ = a3_s5.freeze(tmp_path / 'a', s5_args(confirm=False))
-    assert m['manifest_sha256'] == stored['manifest_sha256']
+    assert s1.same_manifest(stored, m)          # equal hash, or only this checkout's paths differ (another machine)
     stored_fix = json.loads((a3_s5.FIX_ROOT / 'manifest.json').read_text())
     mf, _ = a3_s5.freeze(tmp_path / 'b', s5_args(confirm=False, fix=True))
-    assert mf['manifest_sha256'] == stored_fix['manifest_sha256']
+    assert s1.same_manifest(stored_fix, mf)
 
 
 # --- comparison script -----------------------------------------------------------------------------------------------------

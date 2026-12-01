@@ -199,12 +199,14 @@ def load_a1(spec):
     from ..critic.c3_bundle import C3Bundle
     from ..provenance import sha256_file
     from ..a2 import critic_link
+    from ..a2.paths import localize
+    here = {k: localize(spec[k]) for k in ('path', 'critic_path')}      # the stored paths, found on this machine
     for key, sha in (('path', 'sha256'), ('critic_path', 'critic_sha256')):
-        if sha256_file(spec[key]) != spec[sha]:
+        if sha256_file(here[key]) != spec[sha]:
             raise ValueError(f'A1 source digest mismatch for {key}')
-    b = ActorBundle.load(spec['path'])
-    b.check_critic(spec['critic_path'])
-    crit = C3Bundle.load(spec['critic_path'], require_td3_q=True)
+    b = ActorBundle.load(here['path'])
+    b.check_critic(here['critic_path'])
+    crit = C3Bundle.load(here['critic_path'], require_td3_q=True)
     state = crit.state(track=critic_link.barcelona_target(), style=None, source=None).reshape(1, -1)
     return b.actor.net[:-1], b.actor.net[-1].in_features, torch.as_tensor(np.asarray(state), dtype=torch.float32)
 

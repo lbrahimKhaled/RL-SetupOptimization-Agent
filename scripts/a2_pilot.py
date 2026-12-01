@@ -29,8 +29,9 @@ sys.path.insert(0, str(REPO))
 from rlsetup.a2 import config as C          # noqa: E402
 from rlsetup.runs import write_json, read_json   # noqa: E402
 
-PY = str(REPO / '.venv/bin/python')
-ENV = {**os.environ, 'PYTHONPATH': f'{C.OCD_F1_WORKTREE}:{REPO}', 'OMP_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1'}
+PY = str(REPO / '.venv/bin/python') if (REPO / '.venv/bin/python').exists() else sys.executable   # Windows: this interpreter
+ENV = {**os.environ, 'PYTHONPATH': os.pathsep.join((str(C.OCD_F1_WORKTREE), str(REPO))),       # ':' on POSIX, ';' on Windows
+       'OMP_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1'}
 
 
 def now():
@@ -50,9 +51,10 @@ def provenance(ctx=None):
     from rlsetup.provenance import code_state, git_state, ocd_first_lap_root, package_versions, sha256_file
     from rlsetup.a2 import critic_link
     import hashlib
-    a2_src = {str(p.relative_to(REPO)): sha256_file(p) for p in sorted((REPO / 'rlsetup/a2').glob('*.py'))}
+    import platform
+    a2_src = {p.relative_to(REPO).as_posix(): sha256_file(p) for p in sorted((REPO / 'rlsetup/a2').glob('*.py'))}
     for p in sorted((REPO / 'rlsetup/a3').glob('*.py')):
-        a2_src[str(p.relative_to(REPO))] = sha256_file(p)
+        a2_src[p.relative_to(REPO).as_posix()] = sha256_file(p)
     for source in ('scripts/a2_pilot.py', 'scripts/a2_round2.py', 'scripts/a3_s1.py'):
         if (REPO / source).exists():
             a2_src[source] = sha256_file(REPO / source)
@@ -62,7 +64,8 @@ def provenance(ctx=None):
             'a2_code_digest': hashlib.sha256(json.dumps(a2_src, sort_keys=True).encode()).hexdigest()[:16],
             'code_state': code_state(Track('Catalunya') if ctx is None else ctx.track),
             'ocd_first_lap': git_state(ocd_first_lap_root()), 'critic': critic_link.provenance(), **driver,
-            'packages': package_versions(), 'python': sys.version, 'created_utc': now()}
+            'packages': package_versions(), 'python': sys.version,
+            'platform': f'{sys.platform}/{platform.machine()}', 'created_utc': now()}   # which machine drove the job (pooled runs)
 
 
 def write_list(path, specs, extra=None):
@@ -171,6 +174,8 @@ def cmd_job(args):
 
 
 def actor_a1_alive():
+    if sys.platform == 'win32':                      # no pgrep; A1 actor training never runs beside these jobs there
+        return False
     r = subprocess.run(['pgrep', '-f', 'scripts/actor_a1.py'], capture_output=True, text=True)
     return bool(r.stdout.strip())
 

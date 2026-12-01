@@ -23,6 +23,7 @@ from ocd_lap import qss_lap
 from ..driving import qss_profile, corners
 from ..driving.corners import CornerTable
 from .setup_map import setup_digest
+from ..runs import replace_file
 
 
 def _key(track, ref, env_cfg, setup):
@@ -71,7 +72,7 @@ def _atomic(path, write):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
     write(tmp)
-    os.replace(tmp, path)
+    replace_file(tmp, path)          # os.replace on POSIX; on Windows retried while another job process has `path` open
 
 
 def _save_table(t, path):
