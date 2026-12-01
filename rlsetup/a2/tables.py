@@ -52,7 +52,13 @@ def table_frozen(track, ref, qss, env_cfg, setup, r5_table):
     v_line, lap = line_speed_profile(track, ref, qss, env_cfg, setup)
     grid, v = corners.map_to_track(track, ref.path, v_line, cb.grid_m)
     if not np.array_equal(grid, r5_table.s):
-        raise ValueError('grid differs from the R5 table')
+        # Track.length can differ in the last bits between machines (Mac clang vs Windows MinGW build of OCD), so a
+        # shipped R5 table's grid is accepted when it has the same stations within 1 mm; the R5 grid is then used.
+        if grid.shape != r5_table.s.shape or not np.allclose(grid, r5_table.s, rtol=0., atol=1e-3):
+            d = float(np.max(np.abs(grid - r5_table.s))) if grid.shape == r5_table.s.shape else None
+            raise ValueError(f'grid differs from the R5 table (n {len(grid)} vs {len(r5_table.s)}, max |ds| {d} m)')
+        v = np.interp(r5_table.s, grid, v, period=float(track.length))
+        grid = np.asarray(r5_table.s, dtype=float)
     t = CornerTable(float(track.length), grid, v, [], lap, {})
     for u in r5_table.units:
         t.units.append({'name': u['name'], 'apexes_m': list(u['apexes_m']),
