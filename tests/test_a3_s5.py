@@ -262,3 +262,102 @@ def test_retry_ledger(tmp_path):
     d.mkdir(parents=True)
     (d / 'result.json').write_text(json.dumps({'job': 'ccc'}))
     assert a3_s5.job_state(tmp_path, specs) == {'aaa': 'failed', 'bbb': 'pending', 'ccc': 'done'}
+
+
+# --- A3-fix re-test (scripts/a3_s5.py --fix) -------------------------------------------------------------------------
+def _args(fix, smoke=False, root=None):
+    import argparse
+    return argparse.Namespace(root=root, smoke=smoke, fix=fix, qsscma_missing_pick='none')
+
+
+def test_fix_roots_and_lists_leave_the_old_ones_alone():
+    import a3_s5
+    assert a3_s5.root_of(_args(False)) == a3_s5.ROOT and a3_s5.root_of(_args(False, True)) == a3_s5.SMOKE_ROOT
+    assert a3_s5.root_of(_args(True)).name == 'a3_s5fix' and a3_s5.root_of(_args(True, True)).name == 'a3_s5fix_smoke'
+    assert a3_s5.root_of(_args(True, root='/x')) == Path('/x')
+    assert a3_s5.lists_of(_args(False)) == ('s5_final', 's5_curve') and a3_s5.lists_of(_args(True)) == ('s5_final',)
+
+
+def _fake_root(root, setups, seeds, label_of, group='a3s5f'):
+    """A manifest with an s5_final list and one result per (setup, seed): label_of(setup, seed) or None (unreliable)."""
+    import a2_pilot
+    from rlsetup.a3 import s1
+    specs = [{'job_id': f'{n}{s}', 'group': group, 'name': n, 'seed': s} for n in setups for s in seeds]
+    (root / 'lists').mkdir(parents=True)
+    (root / 'lists' / 's5_final.json').write_text(json.dumps({'jobs': specs, 'n_jobs': len(specs)}))
+    P = {'lists': {'s5_final': 'x'}, 'final_seeds': list(seeds), 'rules': {'bar_s': .4},
+         'final_setups': [{'name': n, 'entries': [n]} for n in setups], 'alias': {n: n for n in setups}}
+    (root / 'manifest.json').write_text(json.dumps({'jobs': [], 'protocol': P, 'manifest_sha256':
+                                                    s1.manifest_sha256([], P)}))
+    for sp in specs:
+        lab = label_of(sp['name'], sp['seed'])
+        d = a2_pilot.job_dir(root, sp)
+        d.mkdir(parents=True)
+        snap = {'step': 10000, 'label': {'reliable': lab is not None, 'mean7_s': lab, 'n_clean': 7 if lab else 3,
+                                         'attempts': 7 if lab else 30},
+                'report': {'n_flying': 5, 'n_flying_expected': 5, 'mean_flying_s': 84.0}}
+        (d / 'result.json').write_text(json.dumps({'job': sp['job_id'], 'status': 'scored', 'snapshots': [snap]}))
+    return json.loads((root / 'manifest.json').read_text())
+
+
+def test_collect_and_analyse_fix_read_one_list_and_pair_with_the_stored_labels(tmp_path, monkeypatch):
+    import a3_s5
+    seeds = tuple(FS)
+    old = tmp_path / 'old'
+    _fake_root(old, ('lookup02', 'native'), seeds, lambda n, s: 86.6 if n == 'lookup02' else 86.9)
+    fix = tmp_path / 'fix'
+    m = _fake_root(fix, ('pick_rlfix_r0', 'pick_rlfix_r1'), seeds,
+                   lambda n, s: (86.3 + .001 * (s - 900)) if n.endswith('r0') else (None if s < 903 else 86.0))
+    monkeypatch.setattr(a3_s5, 'ROOT', old)
+    labels, meta, counts, pending = a3_s5.collect(fix, m)
+    assert counts == {'done': 20, 'pending': 0, 'failed': 0} and not pending
+    assert labels['pick_rlfix_r1'][900] is None and labels['pick_rlfix_r1'][909] == 86.0
+    res = a3_s5.analyse_fix(_args(True), m, labels, meta, counts, pending)
+    r0, r1 = res['final_setups']['pick_rlfix_r0'], res['final_setups']['pick_rlfix_r1']
+    assert not r0['unreliable'] and r0['n_labelled'] == 10 and r0['g_lookup02']['n_pairs'] == 10
+    assert r0['g_lookup02']['mean_s'] == pytest.approx(86.6 - 86.3045, abs=1e-9)
+    assert r0['g_native']['mean_s'] == pytest.approx(86.9 - 86.3045, abs=1e-9)
+    assert r1['unreliable'] and r1['n_unlabelled'] == 3 and r1['g_lookup02']['n_pairs'] == 7
+    assert 'UNRELIABLE' in a3_s5.text_table_fix(res, counts)
+
+
+def _can_build():
+    """The stored roots exist and the sf70h_f1 car is importable (PYTHONPATH=<ocd_first_lap-f1>:. ), as in S5."""
+    root = Path(__file__).resolve().parents[1] / 'runs/a2_pilot'
+    try:
+        from ocd_lap import cars
+        return (root / 'a3_fix/protocol.json').exists() and (root / 'a3_s5/manifest.json').exists() \
+            and 'sf70h_f1' in cars.CARS
+    except Exception:
+        return False
+
+
+needs_runs = pytest.mark.skipif(not _can_build(), reason='needs the stored a3_s5 / a3_fix roots and the sf70h_f1 car '
+                                                         '(run with PYTHONPATH=<ocd_first_lap-f1>:.)')
+
+
+@needs_runs
+def test_build_fix_is_the_s5_final_protocol_on_the_ten_picks():
+    """Same group, tag, job config and seeds as the stored a3_s5 S5-final jobs; 10 picks x 10 seeds; picks within
+    DUP_TOL would be one setup (aliased)."""
+    import a3_s5
+    fspecs, cspecs, P = a3_s5.build_fix(_args(True))
+    old = json.loads((a3_s5.ROOT / 'lists/s5_final.json').read_text())['jobs']
+    assert cspecs == [] and len(fspecs) == 100 and len({x['job_id'] for x in fspecs}) == 100
+    assert {x['group'] for x in fspecs} == {x['group'] for x in old} == {s5.FINAL_GROUP}
+    assert {x['tag'] for x in fspecs} == {x['tag'] for x in old} == {s5.FINAL_TAG}
+    assert all(json.loads(json.dumps(x['config'])) == old[0]['config'] and x['finetune'] for x in fspecs)
+    assert sorted({x['seed'] for x in fspecs}) == list(range(900, 910))
+    assert {x['name'] for x in fspecs} == {f'pick_{m}_r{r}' for m in a3_s5.FIX_METHODS for r in range(5)}
+    assert P['no_pick'] == [] and P['counts']['final_jobs'] == 100
+    sm, _, Ps = a3_s5.build_fix(_args(True, smoke=True))
+    assert [x['name'] for x in sm] == ['pick_rlfix_r0'] * 2 and [x['seed'] for x in sm] == [800, 801]
+
+
+@needs_runs
+def test_old_s5_plan_still_reproduces_the_stored_manifest(tmp_path):
+    """The --fix extension must not change what the old plan builds (same manifest hash as the stored a3_s5)."""
+    import a3_s5
+    stored = json.loads((a3_s5.ROOT / 'manifest.json').read_text())
+    m, _ = a3_s5.freeze(tmp_path, _args(False))
+    assert m['manifest_sha256'] == stored['manifest_sha256'] and m['protocol']['lists'] == stored['protocol']['lists']
