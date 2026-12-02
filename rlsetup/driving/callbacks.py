@@ -535,9 +535,10 @@ class DrivingEvalCallback(BaseCallback):
     def __init__(self, eval_fn, interval, evals_path, ckpt_dir, *, stats=None, best_lap2=math.inf,
                  last_det_clean=None, on_event=_noop, train_wall0=0., eval_wall0=0., buffer_saver=None,
                  critic_check_at=None, critic_check_tol=None, critic_check_done=False, extras=(), schedule=None,
-                 best_aided_lap2=math.inf):
+                 best_aided_lap2=math.inf, best=None):
         super().__init__()
         self.extras, self.schedule, self.best_aided_lap2 = tuple(extras), schedule, best_aided_lap2
+        self.best = best              # M1 BestTracker: replaces best.zip / best_aided.zip (None: unchanged)
         self.critic_check_at, self.critic_check_tol = critic_check_at, critic_check_tol
         self.critic_check_done = bool(critic_check_done)
         self.records = []
@@ -616,19 +617,22 @@ class DrivingEvalCallback(BaseCallback):
         if self.buffer_saver is not None:
             self.buffer_saver(m)
         save_model_atomic(m, self.ckpt_dir / 'last.zip')
-        eligible = best_eligible(rec)
-        if clean and lap2 is not None and eligible and lap2 < self.best_lap2:
-            self.best_lap2 = lap2
-            save_model_atomic(m, self.ckpt_dir / 'best.zip')
-            rec['new_best'] = True
-        if clean and lap2 is not None and ((not eligible and lap2 < self.best_aided_lap2) or rec.get('aided_target_lap')):
-            self.best_aided_lap2 = min(lap2, self.best_aided_lap2)
-            save_model_atomic(m, self.ckpt_dir / 'best_aided.zip')
-            rec['new_best_aided'] = True
+        if self.best is not None:                     # M1 §3 rule: best_<name>.zip only
+            self.best.update(m, rec)
+        else:
+            eligible = best_eligible(rec)
+            if clean and lap2 is not None and eligible and lap2 < self.best_lap2:
+                self.best_lap2 = lap2
+                save_model_atomic(m, self.ckpt_dir / 'best.zip')
+                rec['new_best'] = True
+            if clean and lap2 is not None and ((not eligible and lap2 < self.best_aided_lap2) or rec.get('aided_target_lap')):
+                self.best_aided_lap2 = min(lap2, self.best_aided_lap2)
+                save_model_atomic(m, self.ckpt_dir / 'best_aided.zip')
+                rec['new_best_aided'] = True
         append_jsonl(self.evals_path, rec)
         self.records.append(rec)
-        for k in ('lap2_s', 'sto_clean_rate', 'alpha', 'policy_entropy', 'critic_check', 'bonus_w'):
-            if isinstance(rec.get(k), (int, float)):
+        for k in ('lap2_s', 'sto_clean_rate', 'alpha', 'policy_entropy', 'critic_check', 'bonus_w') + M1_TB_KEYS:
+            if isinstance(rec.get(k), (int, float)) and not isinstance(rec.get(k), bool):
                 self.logger.record(f'eval/{k}', rec[k])
         self.last_step = n
         self.t_mark, self.mark_steps, self.mark_updates = time.perf_counter(), n, m._n_updates
@@ -710,12 +714,13 @@ class CheckpointCallback(BaseCallback):
     The buffer saved at step n lacks that vector step's n_envs transitions (SB3 stores them after
     the callbacks). `on_buffer_saved(step)` lets train.py record the step in status.json.
     `buffer_saver` (a ReplayBufferSaver shared with the eval callback) replaces buffer_path /
-    on_buffer_saved, so a step with both an eval and a checkpoint saves the buffer once."""
+    on_buffer_saved, so a step with both an eval and a checkpoint saves the buffer once.
+    `interval` None or 0 (M1 §4): no step_<n>.zip and no last.zip from here (the buffer schedule still applies)."""
 
     def __init__(self, interval, ckpt_dir, *, buffer_path=None, buffer_every=None, on_buffer_saved=_noop,
                  buffer_saver=None):
         super().__init__()
-        self.interval, self.ckpt_dir = int(interval), Path(ckpt_dir)
+        self.interval, self.ckpt_dir = (int(interval) if interval else None), Path(ckpt_dir)
         if buffer_saver is None and buffer_path is not None:
             buffer_saver = ReplayBufferSaver(buffer_path, on_buffer_saved)
         self.buffer_saver = buffer_saver
@@ -727,7 +732,7 @@ class CheckpointCallback(BaseCallback):
 
     def _on_training_start(self):
         n = self.model.num_timesteps
-        self.next = self._next(n, self.interval)
+        self.next = self._next(n, self.interval) if self.interval else math.inf
         self.next_buffer = self._next(n, self.buffer_every) if self.buffer_every > 0 else math.inf
 
     def _on_step(self):
@@ -1116,3 +1121,229 @@ class FocusedStartCallback(BaseCallback):
 def load_focus_state(run_dir):
     from ..runs import read_json
     return read_json(Path(run_dir) / 'focus_state.json')
+
+
+# --- M1: best rule per track, second evaluation set, stop rules, start checks (docs/specs/MONZA_driver_m1.md) ------
+M1_TB_KEYS = ('det_fastest_s', 'det_n_flying', 'sto_clean', 'sto_fastest_s', 'sto_mean_clean_s', 'gap', 'critic_loss',
+              'lr_scale')
+BEST_KEYS = ('step', 'det_fastest_s', 'det_n_flying', 'sto_clean', 'sto_n', 'sto_fastest_s', 'gap')
+
+
+def m1_eligible(rec, rule):
+    """M1 §3: evaluation record `rec` may become best_<name>.zip: step > 0, det_n_flying >= rule.min_det_flying and
+    sto_clean >= rule.min_sto_clean (BestRuleConfig)."""
+    return (int(rec.get('step', 0)) > 0 and rec.get('det_fastest_s') is not None
+            and int(rec.get('det_n_flying') or 0) >= rule.min_det_flying
+            and int(rec.get('sto_clean') or 0) >= rule.min_sto_clean)
+
+
+def m1_better(new, best, tie_s):
+    """True iff eligible record `new` beats the current best `best` (None = no best yet): det_fastest_s lower by more
+    than tie_s [s]; within tie_s (inclusive) more sto_clean wins, then the lower sto_fastest_s (None = worst). Equal
+    on all three: False (the earlier best stays)."""
+    if best is None:
+        return True
+    a, b = float(new['det_fastest_s']), float(best['det_fastest_s'])
+    if abs(a - b) > tie_s:
+        return a < b
+    if int(new['sto_clean']) != int(best['sto_clean']):
+        return int(new['sto_clean']) > int(best['sto_clean'])
+    inf = float('inf')
+    fa = inf if new.get('sto_fastest_s') is None else float(new['sto_fastest_s'])
+    fb = inf if best.get('sto_fastest_s') is None else float(best['sto_fastest_s'])
+    return fa < fb
+
+
+class BestTracker:
+    """M1 best rule for one track `name`: `update(model, rec)` saves checkpoints/best_<name>.zip atomically and copies
+    the record's deterministic trace `last_trace` (laps/<name>_last_det.npz) to laps/<name>_best_det.npz when `rec` is
+    eligible (m1_eligible) and better (m1_better); then rec['new_best'] = True and `on_new(name, summary)` (train.py:
+    status.json best_<name>). `history`: records of earlier processes (resume), replayed in order to rebuild the best."""
+
+    def __init__(self, rule, name, ckpt_dir, last_trace=None, *, history=(), on_new=_noop):
+        self.rule, self.name = rule, str(name)
+        self.path = Path(ckpt_dir) / f'best_{self.name}.zip'
+        self.last_trace = None if last_trace is None else Path(last_trace)
+        self.best_trace = None if last_trace is None else self.last_trace.with_name(f'{self.name}_best_det.npz')
+        self.on_new = on_new
+        self.best = None
+        for r in history:
+            if m1_eligible(r, rule) and m1_better(r, self.best, rule.tie_s):
+                self.best = self.summary(r)
+
+    @staticmethod
+    def summary(rec):
+        return {k: rec.get(k) for k in BEST_KEYS}
+
+    def update(self, model, rec):
+        rec['best_eligible'] = m1_eligible(rec, self.rule)
+        if not (rec['best_eligible'] and m1_better(rec, self.best, self.rule.tie_s)):
+            return False
+        save_model_atomic(model, self.path)
+        if self.last_trace is not None and self.last_trace.exists():
+            import shutil
+            tmp = self.best_trace.with_name(self.best_trace.name + '.tmp')
+            shutil.copyfile(self.last_trace, tmp)
+            replace_file(tmp, self.best_trace)
+        self.best = self.summary(rec)
+        rec['new_best'] = True
+        self.on_new(self.name, dict(self.best))
+        return True
+
+
+class TrackEvalCallback(BaseCallback):
+    """M1 §3 second evaluation set (SecondEvalConfig): `eval_fn(model, step) -> dict` at num_timesteps = 0 (start of
+    learn()), every `interval` steps and at the end; the record (+ step, utc, alpha, lr_scale, freeze_actor, actor_lr,
+    eval wall time) goes to `evals_path` (evals_<name>.jsonl), through `best` (BestTracker) and to TensorBoard as
+    eval_<name>/<key>. Never saves last.zip or the replay buffer. Its wall time is moved from the main evaluation
+    callback's training wall to its eval wall (`main`, a DrivingEvalCallback), so env_steps_per_s stays training-only."""
+
+    def __init__(self, eval_fn, interval, evals_path, name, *, best=None, main=None):
+        super().__init__()
+        self.eval_fn, self.interval, self.evals_path, self.name = eval_fn, int(interval), Path(evals_path), str(name)
+        self.best, self.main = best, main
+        self.records, self.last_step = [], None
+
+    def _on_training_start(self):
+        n = self.model.num_timesteps
+        self.next_eval = (n // self.interval + 1) * self.interval
+        if n == 0:
+            self.evaluate()
+
+    def _on_step(self):
+        if self.model.num_timesteps >= self.next_eval:
+            self.evaluate()
+            n = self.model.num_timesteps
+            self.next_eval = (n // self.interval + 1) * self.interval
+        return True
+
+    def _on_training_end(self):
+        if self.last_step != self.model.num_timesteps:
+            self.evaluate()
+
+    def evaluate(self):
+        m = self.model
+        n = int(m.num_timesteps)
+        t0 = time.perf_counter()
+        rec = {'step': n, 'utc': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'eval_set': self.name}
+        rec.update(self.eval_fn(m, n))
+        rec.update(freeze_actor=m.freeze_actor, actor_lr=m.actor_lr, lr_scale=getattr(m, 'lr_scale', None))
+        if self.best is not None:
+            self.best.update(m, rec)
+        dt = time.perf_counter() - t0
+        rec['eval_set_wall_s'] = dt
+        if self.main is not None and hasattr(self.main, 't_mark'):
+            self.main.t_mark += dt
+            self.main.eval_wall += dt
+        append_jsonl(self.evals_path, rec)
+        self.records.append(rec)
+        for k in ('lap2_s', 'sto_clean_rate', 'policy_entropy') + M1_TB_KEYS:
+            v = rec.get(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                self.logger.record(f'eval_{self.name}/{k}', v)
+        self.last_step = n
+        return rec
+
+
+def escalate_check(kind, records, cfg):
+    """(fired, reason) of stop rule `kind` ('E1' / 'E2', EscalateConfig `cfg`) on the main-track evaluation records
+    so far (M1 §5)."""
+    if kind == 'E1':
+        any_lap = any(int(r.get('det_n_flying') or 0) >= cfg.e1_min_det_flying for r in records)
+        best_sto = max((int(r.get('sto_clean') or 0) for r in records), default=0)
+        fired = not any_lap and best_sto <= cfg.e1_max_sto_clean
+        return fired, (f'no evaluation with det_n_flying >= {cfg.e1_min_det_flying} and best sto_clean {best_sto} '
+                       f'<= {cfg.e1_max_sto_clean}' if fired else
+                       f'det_n_flying >= {cfg.e1_min_det_flying} seen: {any_lap}; best sto_clean {best_sto}')
+    if kind == 'E2':
+        laps = [float(r['det_fastest_s']) for r in records if r.get('det_fastest_s') is not None]
+        best = min(laps) if laps else None
+        fired = best is None or best > cfg.e2_max_fastest_s
+        return fired, f'best det_fastest_s {best} vs limit {cfg.e2_max_fastest_s:g} s'
+    raise ValueError(f'unknown stop rule {kind!r}')
+
+
+class EscalateStop(BaseCallback):
+    """M1 §5 stop rules E1 / E2 (EscalateConfig), placed after the main DrivingEvalCallback `evalcb`: at the first
+    on_step with num_timesteps >= e1_step (e2_step) the rule is evaluated once on `history` (evaluation records of
+    earlier processes) + evalcb.records; `on_checked(kind, result)` records it (train.py: status.json 'escalate').
+    A firing rule returns False (learn() then runs the final evaluation; train.py saves last.zip + the buffer) with
+    `reason` = 'escalate_<kind>' and event 'escalate'. `done`: {kind: result} of checks already made (resume; status.json
+    'escalate'): skipped while their 'rule_step' equals the configured step."""
+
+    def __init__(self, cfg, evalcb, *, history=(), done=None, on_checked=_noop, on_event=_noop):
+        super().__init__()
+        self.cfg, self.evalcb, self.history = cfg, evalcb, list(history)
+        self.done = dict(done or {})
+        self.on_checked, self.on_event = on_checked, on_event
+        self.triggered, self.reason = False, None
+
+    def due(self):
+        """[(kind, step)] still to check: a rule whose step is None is off; a result made for another rule step (an
+        escalate.e*_step override on resume) does not count, so the rule is checked again at its new step."""
+        return [(k, s) for k, s in (('E1', self.cfg.e1_step), ('E2', self.cfg.e2_step))
+                if s is not None and (self.done.get(k) or {}).get('rule_step') != int(s)]
+
+    def _on_step(self):
+        if not self.cfg.enabled:
+            return True
+        n = int(self.model.num_timesteps)
+        for kind, step in self.due():
+            if n < int(step):
+                continue
+            records = self.history + list(self.evalcb.records)
+            fired, why = escalate_check(kind, records, self.cfg)
+            res = {'step': n, 'rule_step': int(step), 'fired': bool(fired), 'reason': why, 'n_evals': len(records)}
+            self.done[kind] = res
+            self.on_checked(kind, res)
+            if fired:
+                self.triggered, self.reason = True, f'escalate_{kind}'
+                self.on_event('escalate', step=n, rule=kind, reason=why)
+                return False
+        return True
+
+
+class StartChecks(BaseCallback):
+    """M1 §7: at the start of learn() (after LrDecayCallback / RetryCallback / CrashEmphasisCallback in the list) record
+    lr_scale, actor / critic lr, alpha, retries on, crash factor / horizon, the frozen flags and the buffer fill via
+    `on_record(dict)` (train.py: appended to status.json 'start_checks'), and raise RuntimeError if model.lr_scale,
+    the training envs' retry flags or the buffer's crash factor differ from `expect(num_timesteps)` = {'lr_scale',
+    'retry_on', 'crash_factor'} (a None value is not checked)."""
+
+    def __init__(self, expect, on_record=_noop):
+        super().__init__()
+        self.expect, self.on_record = expect, on_record
+        self.record = None
+
+    def _on_training_start(self):
+        m = self.model
+        rb = m.replay_buffer
+        exp = dict(self.expect(int(m.num_timesteps)))
+        try:
+            retry = [bool(x) for x in self.training_env.get_attr('_retry_on')]
+        except AttributeError:
+            retry = None
+        scale = getattr(m, 'lr_scale', None)
+        f = 1. if scale is None else float(scale)
+        base = float(m.lr_schedule(m._current_progress_remaining))
+        rec = {'step': int(m.num_timesteps), 'lr_scale': scale,
+               'actor_lr': (m.actor_lr if m.actor_lr is not None else base) * f, 'critic_lr': base * f,
+               'alpha': float(m.alpha), 'retry_on': retry, 'crash_factor': float(getattr(rb, 'crash_factor', 1.)),
+               'crash_horizon': int(getattr(rb, 'crash_horizon', 0) or 0), 'freeze_actor': bool(m.freeze_actor),
+               'freeze_ent_coef': bool(m.freeze_ent_coef), 'buffer_transitions': int(m.buffer_transitions()),
+               'expected': exp}
+        bad = []
+        if exp.get('lr_scale') is not None and (scale is None or abs(float(scale) - exp['lr_scale']) > 1e-12):
+            bad.append(f"lr_scale {scale} != {exp['lr_scale']}")
+        if exp.get('retry_on') is not None and (retry is None or any(r != exp['retry_on'] for r in retry)):
+            bad.append(f"retry_on {retry} != {exp['retry_on']}")
+        if exp.get('crash_factor') is not None and rec['crash_factor'] != float(exp['crash_factor']):
+            bad.append(f"crash_factor {rec['crash_factor']} != {exp['crash_factor']}")
+        rec['ok'] = not bad
+        self.record = rec
+        self.on_record(rec)
+        if bad:
+            raise RuntimeError('start checks failed: ' + '; '.join(bad))
+
+    def _on_step(self):
+        return True

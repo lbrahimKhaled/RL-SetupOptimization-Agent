@@ -114,6 +114,8 @@ import numpy as np
 from ocd_lap.backend import OCDBackend, StartPose, DT
 from ocd_lap.env import OCDRacingEnv, RewardWeights
 from ocd_lap.simulation import CONTROL_STEPS
+from ..ac import is_ac_car
+from .backends import make_backend
 from .config import EnvConfig
 from .demo_driver import DemoDriver, action_to_inputs, steer_lock_rad
 from .reference import ReferenceLine, track_grid
@@ -194,9 +196,7 @@ class DrivingEnv(OCDRacingEnv):
         super().__init__(cfg.track if track is None else track.name, setup,
                          vmax=cfg.track_vmax_mps if track is None else track.vmax,
                          max_time_s=cfg.max_episode_s, weights=weights,
-                         backend_factory=lambda: OCDBackend(powertrain='engine',
-                                                            max_brake_torque_Nm=cfg.max_brake_torque_Nm,
-                                                            car=cfg.car, ers=cfg.ers))
+                         backend_factory=lambda: make_backend(cfg))
         if track is not None:
             self.track = track
         self.steer_max_rad = steer_lock_rad(cfg.car)   # action +-1 -> +-lock [rad] (= OCD's actuator limit)
@@ -266,7 +266,14 @@ class DrivingEnv(OCDRacingEnv):
                               'digest': self.ref.digest},
                 'qss': {'cache_key': self.qss.meta.get('key'), 'lap_time_s': float(self.qss.lap_time_s)},
                 'observation_size': int(self.observation_space.shape[0]),
-                'decision_dt_s': self.decision_dt}
+                'decision_dt_s': self.decision_dt,
+                **({'ac_car': self._ac_provenance()} if is_ac_car(self.cfg.car) else {})}
+
+    @staticmethod
+    def _ac_provenance():
+        """AC car only: replica / F1MODELL / accar / rlsetup.ac hashes, the AcCarConfig and the calibration status (rlsetup.ac.car.provenance)."""
+        from ..ac.car import provenance
+        return provenance()
 
     # --- actions ------------------------------------------------------------------------------
     def to_inputs(self, action):

@@ -24,6 +24,7 @@ from ocd_lap import qss_lap
 from ocd_lap.backend import OCDBackend, StartPose, CONFIG
 from ocd_lap.car_setup import Setup
 from ocd_lap.translator import P
+from ..ac import is_ac_car
 from ..provenance import REPO_ROOT, run_provenance
 
 DATA_DIR = REPO_ROOT / 'data'
@@ -38,12 +39,24 @@ def _sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def qss_functions(car):
+    """(measure_ggv, lap_time) for `car`: ocd_lap.qss_lap's for every stock car, rlsetup.ac.qss's for the AC car (its overrides come from the ACSetup, its
+    engine limit from accar; qss_lap.lap_time would use the stock TUM engine)."""
+    if is_ac_car(car):
+        from ..ac import qss as ac_qss
+        return ac_qss.measure_ggv, ac_qss.lap_time
+    return qss_lap.measure_ggv, qss_lap.lap_time
+
+
 def cache_key(track, setup, car='av21', ers=False, brake_torque_Nm=BRAKE_TORQUE_NM):
     """Everything the profile depends on; a cache is valid only if this matches exactly.
     The AV-21 key has no car fields and a 12 kN m key no brake field, so caches built before the
-    car / brake options stay valid."""
+    car / brake options stay valid. The AC car adds the hashes of its replica, F1MODELL, accar and rlsetup/ac sources and its config (cache_key_extra)."""
     lap_dir = Path(qss_lap.__file__).resolve().parent
     extra = {} if car == 'av21' else {'car': car, 'ers': bool(ers)}
+    if is_ac_car(car):
+        from ..ac.car import cache_key_extra
+        extra.update(cache_key_extra())
     if brake_torque_Nm != BRAKE_TORQUE_NM:
         extra['brake_torque_Nm'] = float(brake_torque_Nm)
     return json.loads(json.dumps({**extra,
@@ -82,11 +95,14 @@ def compute(track, setup=None, *, ggv_data=None, car='av21', ers=False, brake_to
     Other cars than 'av21' take `qss_lap.lap_time`'s own profile (its car geometry, tyres and
     friction-ellipse exponent; DRS off, as OCDBackend has none). `brake_torque_Nm`: total torque
     of the g-g-v brake ramp (the env's max_brake_torque_Nm)."""
-    setup = Setup() if setup is None else setup
+    if setup is None:
+        from .setups import get as get_setup
+        setup = get_setup('ac_default') if is_ac_car(car) else Setup()
+    measure_ggv, lap_time = qss_functions(car)
     if ggv_data is None and brake_torque_Nm != BRAKE_TORQUE_NM:
-        ggv_data = qss_lap.measure_ggv(setup, car=car, brake_torque_Nm=brake_torque_Nm)
+        ggv_data = measure_ggv(setup, car=car, brake_torque_Nm=brake_torque_Nm)
     if car != 'av21':
-        r = qss_lap.lap_time(setup, track, ggv_data=ggv_data, car=car, ers=ers, drs=False)
+        r = lap_time(setup, track, ggv_data=ggv_data, car=car, ers=ers, drs=False)
         v = np.asarray(r['v_profile'], dtype=float)
         meta = {'key': cache_key(track, setup, car, ers, brake_torque_Nm), 'ggv': r['ggv'], 'traction': r['traction'],
                 'drag_coeff': r['drag_coeff']}
@@ -123,8 +139,8 @@ def line_lap_time(profile, track, line_path, env_cfg):
     Track.path. Same number as scripts/sha_line_setup.py for the same setup and brake torque."""
     from .setups import get as get_setup
     ggv_data = (np.asarray(profile.meta['ggv'], dtype=float), np.asarray(profile.meta['traction'], dtype=float), None)
-    r = qss_lap.lap_time(get_setup(env_cfg.setup), track, ggv_data=ggv_data, car=env_cfg.car, ers=env_cfg.ers,
-                         drs=False, path=np.asarray(line_path, dtype=float))
+    r = qss_functions(env_cfg.car)[1](get_setup(env_cfg.setup), track, ggv_data=ggv_data, car=env_cfg.car, ers=env_cfg.ers,
+                                      drs=False, path=np.asarray(line_path, dtype=float))
     return float(r['lap_time_s'])
 
 

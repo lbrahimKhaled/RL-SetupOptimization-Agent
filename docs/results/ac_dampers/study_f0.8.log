@@ -1,0 +1,51 @@
+default: {'termination': 'lap_complete', 'laps_s': [109.12392177495806, 109.01958735707093], 'max_e_m': 0.8610531298392132, 'clean': True, 'lap2_s': 109.01958735707093, 'fz_cv': 0.3745523427460232, 'rh_std_mm': 8.63498585245458, 'pitch_std_deg': 0.042605205226361395, 'roll_std_deg': 0.32655713417056387, 'n': 2725, 'fz_hf_cv': 0.01855348196944746, 'rh_hf_std_mm': 0.23664154387931793, 'pitch_hf_std_deg': 0.005350518891554222, 'roll_hf_std_deg': 0.016809625423413292}
+damp_bump_front_Nspm                 min   1000: lap2 109.019 fz_hf_cv 0.01864 rh_hf 0.2468 mm pitch_hf 0.00561 roll_hf 0.01694   [15 s]
+damp_bump_front_Nspm                 max   5560: lap2 109.021 fz_hf_cv 0.01849 rh_hf 0.2294 mm pitch_hf 0.00517 roll_hf 0.01671   [21 s]
+damp_fast_bump_front_Nspm            min    500: lap2 109.020 fz_hf_cv 0.01855 rh_hf 0.2366 mm pitch_hf 0.00535 roll_hf 0.01681   [26 s]
+damp_fast_bump_front_Nspm            max   3380: lap2 109.020 fz_hf_cv 0.01855 rh_hf 0.2366 mm pitch_hf 0.00535 roll_hf 0.01681   [31 s]
+damp_rebound_front_Nspm              min   1000: lap2 109.020 fz_hf_cv 0.01855 rh_hf 0.2390 mm pitch_hf 0.00541 roll_hf 0.01690   [37 s]
+damp_rebound_front_Nspm              max   5560: lap2 109.020 fz_hf_cv 0.01855 rh_hf 0.2352 mm pitch_hf 0.00531 roll_hf 0.01675   [43 s]
+damp_fast_rebound_front_Nspm         min    500: lap2 109.020 fz_hf_cv 0.01855 rh_hf 0.2366 mm pitch_hf 0.00535 roll_hf 0.01681   [50 s]
+damp_fast_rebound_front_Nspm         max   3380: lap2 109.020 fz_hf_cv 0.01855 rh_hf 0.2366 mm pitch_hf 0.00535 roll_hf 0.01681   [54 s]
+damp_bump_rear_Nspm                  min   1000: lap2 109.021 fz_hf_cv 0.01842 rh_hf 0.2419 mm pitch_hf 0.00523 roll_hf 0.01714   [60 s]
+damp_bump_rear_Nspm                  max   5560: lap2 109.019 fz_hf_cv 0.01858 rh_hf 0.2361 mm pitch_hf 0.00537 roll_hf 0.01676   [65 s]
+damp_fast_bump_rear_Nspm             min    500: lap2 109.020 fz_hf_cv 0.01855 rh_hf 0.2366 mm pitch_hf 0.00535 roll_hf 0.01681   [71 s]
+damp_fast_bump_rear_Nspm             max   3380: lap2 109.020 fz_hf_cv 0.01855 rh_hf 0.2366 mm pitch_hf 0.00535 roll_hf 0.01681   [76 s]
+damp_rebound_rear_Nspm               min   2000: lap2 109.019 fz_hf_cv 0.01849 rh_hf 0.2399 mm pitch_hf 0.00537 roll_hf 0.01698   [82 s]
+damp_rebound_rear_Nspm               max   6560: lap2 109.021 fz_hf_cv 0.01856 rh_hf 0.2357 mm pitch_hf 0.00534 roll_hf 0.01676   [87 s]
+damp_fast_rebound_rear_Nspm          min    500: lap2 109.020 fz_hf_cv 0.01855 rh_hf 0.2366 mm pitch_hf 0.00535 roll_hf 0.01681   [92 s]
+damp_fast_rebound_rear_Nspm          max   3380: lap2 109.020 fz_hf_cv 0.01855 rh_hf 0.2366 mm pitch_hf 0.00535 roll_hf 0.01681   [98 s]
+heave_damp_bump_front_Nspm           min   2000: lap2 109.020 fz_hf_cv 0.01863 rh_hf 0.2452 mm pitch_hf 0.00557 roll_hf 0.01681   [103 s]
+heave_damp_bump_front_Nspm           max   6560: lap2 109.021 fz_hf_cv 0.01848 rh_hf 0.2284 mm pitch_hf 0.00514 roll_hf 0.01681   [109 s]
+heave_damp_fast_bump_front_Nspm      min    500: lap2 109.020 fz_hf_cv 0.01855 rh_hf 0.2366 mm pitch_hf 0.00535 roll_hf 0.01681   [114 s]
+heave_damp_fast_bump_front_Nspm      max   3380: lap2 109.020 fz_hf_cv 0.01855 rh_hf 0.2366 mm pitch_hf 0.00535 roll_hf 0.01681   [120 s]
+heave_damp_rebound_front_Nspm        min   2000: lap2 109.020 fz_hf_cv 0.01855 rh_hf 0.2394 mm pitch_hf 0.00540 roll_hf 0.01680   [127 s]
+heave_damp_rebound_front_Nspm        max   6560: lap2 109.020 fz_hf_cv 0.01853 rh_hf 0.2356 mm pitch_hf 0.00532 roll_hf 0.01682   [132 s]
+heave_damp_fast_rebound_front_Nspm   min    500: lap2 109.020 fz_hf_cv 0.01855 rh_hf 0.2366 mm pitch_hf 0.00535 roll_hf 0.01681   [137 s]
+heave_damp_fast_rebound_front_Nspm   max   3380: lap2 109.020 fz_hf_cv 0.01855 rh_hf 0.2366 mm pitch_hf 0.00535 roll_hf 0.01681   [143 s]
+heave_damp_bump_rear_Nspm            min   2000: lap2 109.024 fz_hf_cv 0.01841 rh_hf 0.2404 mm pitch_hf 0.00523 roll_hf 0.01680   [148 s]
+heave_damp_bump_rear_Nspm            max   6560: lap2 109.019 fz_hf_cv 0.01856 rh_hf 0.2356 mm pitch_hf 0.00537 roll_hf 0.01682   [154 s]
+heave_damp_fast_bump_rear_Nspm       min    500: lap2 109.020 fz_hf_cv 0.01855 rh_hf 0.2366 mm pitch_hf 0.00535 roll_hf 0.01681   [159 s]
+heave_damp_fast_bump_rear_Nspm       max   3380: lap2 109.020 fz_hf_cv 0.01855 rh_hf 0.2366 mm pitch_hf 0.00535 roll_hf 0.01681   [164 s]
+heave_damp_rebound_rear_Nspm         min   2000: lap2 109.018 fz_hf_cv 0.01847 rh_hf 0.2415 mm pitch_hf 0.00537 roll_hf 0.01683   [170 s]
+heave_damp_rebound_rear_Nspm         max   6560: lap2 109.020 fz_hf_cv 0.01856 rh_hf 0.2366 mm pitch_hf 0.00535 roll_hf 0.01681   [175 s]
+heave_damp_fast_rebound_rear_Nspm    min    500: lap2 109.020 fz_hf_cv 0.01855 rh_hf 0.2366 mm pitch_hf 0.00535 roll_hf 0.01681   [181 s]
+heave_damp_fast_rebound_rear_Nspm    max   3380: lap2 109.020 fz_hf_cv 0.01855 rh_hf 0.2366 mm pitch_hf 0.00535 roll_hf 0.01681   [186 s]
+noise floor (0.1 % change of one damper), relative: fz_hf_cv 0.002 %, rh_hf_std_mm 0.008 %, pitch_hf_std_deg 0.008 %, roll_hf_std_deg 0.002 %
+item                                   fz_hf   rh_hf   pitch    roll   lap s   qss s   cos
+damp_bump_front_Nspm                   0.81%   7.36%   8.22%   1.39%   0.001   0.000  1.00
+heave_damp_bump_front_Nspm             0.80%   7.11%   8.01%   0.00%   0.001   0.000  0.99
+damp_bump_rear_Nspm                    0.88%   2.42%   2.71%   2.23%   0.001   0.000 -0.04
+heave_damp_bump_rear_Nspm              0.82%   2.05%   2.50%   0.12%   0.004   0.000 -0.17
+heave_damp_rebound_rear_Nspm           0.47%   2.10%   0.24%   0.07%   0.002   0.000  0.71
+damp_rebound_front_Nspm                0.02%   1.62%   1.76%   0.91%   0.001   0.001  0.97
+damp_rebound_rear_Nspm                 0.36%   1.75%   0.55%   1.27%   0.001   0.001  0.75
+heave_damp_rebound_front_Nspm          0.11%   1.59%   1.50%   0.07%   0.001   0.001  0.98
+heave_damp_fast_bump_front_Nspm        0.01%   0.00%   0.01%   0.00%   0.000   0.000 -0.73
+damp_fast_rebound_rear_Nspm            0.01%   0.00%   0.01%   0.00%   0.000   0.000 -0.73
+damp_fast_bump_front_Nspm              0.01%   0.00%   0.01%   0.00%   0.000   0.000 -0.83
+heave_damp_fast_rebound_rear_Nspm      0.00%   0.00%   0.00%   0.00%   0.000   0.000 -0.33
+damp_fast_rebound_front_Nspm           0.00%   0.00%   0.00%   0.00%   0.000   0.000  0.00
+damp_fast_bump_rear_Nspm               0.00%   0.00%   0.00%   0.00%   0.000   0.000  0.00
+heave_damp_fast_rebound_front_Nspm     0.00%   0.00%   0.00%   0.00%   0.000   0.000  0.00
+heave_damp_fast_bump_rear_Nspm         0.00%   0.00%   0.00%   0.00%   0.000   0.000  0.00

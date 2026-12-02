@@ -55,6 +55,11 @@
           g-g-v rows valid; front ride height in a 90 m/s hold +0.1 cm. Flags as sha_f1_best (ramp-steer
           spin, PLACEHOLDER aero map). Not taken: aero_level 0.7 / 0.75 (-1.0 / -1.3 s, front below the ground
           at 90 m/s), lower ride height / rake (SENSIBLE rule).
+  bcn_f1_best_ac  car 'ac_sf70h' only: the AC version of bcn_f1_best as saved by the game (data/ac/setups/bcn_f1_best_ac.ini, committed 2e3d855), read by
+          rlsetup.ac.setup_file.read_setup_ini (strict on the 15 knobs: inside setup.ini MIN..MAX, on the grid, left = right; the other sections are
+          reported, not raised on). Differs from ac_default in 7 knobs: ARB front 48000 (64000) N/m, rear 23000 (15000), wing front 17 (14), rear 13 (16),
+          brake bias 58 (54) %, toe front 31 (50), rear 8 (6). Ground gate (85 m/s hold) passes. QSS lap [s] (AC QSS, 7.8 kN m): IQP w3.0 line 82.861,
+          Track.path 87.514 (docs/specs/AC_DRIVER_4b.md §1).
 """
 from ocd_lap.car_setup import Setup
 
@@ -67,6 +72,9 @@ SETUPS = {
 }
 
 
+AC_SETUP = 'ac_default'   # car 'ac_sf70h' only: ACSetup() = the AC SF70H's default setup (docs/specs/AC_CAR_knobs.md)
+# car 'ac_sf70h' only: named setups that are files saved by the game, repo-relative (resolved against REPO_ROOT, not the cwd: spawn workers).
+FILE_SETUPS = {'bcn_f1_best_ac': 'data/ac/setups/bcn_f1_best_ac.ini'}
 HEAVE_DAMPING_F1 = .3   # PLACEHOLDER heave_damping_ratio of p1_TUM_f1 (no F1 source; SF70H_F1_UPGRADE.md §3)
 # Named setups on a car's own Setup class: (named setup, car, knobs kept at the car's default, changes).
 CAR_SETUPS = {
@@ -83,13 +91,27 @@ CAR_SETUPS = {
 
 def get(name):
     """The Setup called `name` (a key of SETUPS or CAR_SETUPS; the latter need their car in
-    ocd_lap.cars, else ValueError)."""
+    ocd_lap.cars, else ValueError; FILE_SETUPS and AC_SETUP give an rlsetup.ac ACSetup)."""
+    if name in FILE_SETUPS:                 # saved by the game: read and checked once per process (rlsetup.ac.setup_file)
+        from ..ac.setup_file import read_setup_ini
+        return read_setup_ini(FILE_SETUPS[name])
     if name in CAR_SETUPS:
         base, car, keep, changes = CAR_SETUPS[name]
         return for_car(base, car, keep).replace(**changes)
+    if name == AC_SETUP:                    # the AC car's own default setup (rlsetup.ac.knobs.ACSetup); not a stock ocd_lap Setup
+        from ..ac.knobs import ACSetup
+        return ACSetup()
     if name not in SETUPS:
-        raise KeyError(f'unknown setup {name!r} (known: {sorted(SETUPS) + sorted(CAR_SETUPS)})')
+        raise KeyError(f'unknown setup {name!r} (known: {sorted(SETUPS) + sorted(CAR_SETUPS) + sorted(FILE_SETUPS) + [AC_SETUP]})')
     return SETUPS[name]
+
+
+def file_setup_provenance(name):
+    """SetupFileReport.provenance() (file path, sha256, setup digest, non-knob problems) of a FILE_SETUPS name; None for every other name."""
+    if name not in FILE_SETUPS:
+        return None
+    from ..ac.setup_file import read_setup_report
+    return read_setup_report(FILE_SETUPS[name]).provenance()
 
 
 def for_car(name, car, keep=()):

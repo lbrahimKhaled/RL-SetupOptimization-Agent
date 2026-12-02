@@ -153,6 +153,14 @@ def measured_map(phases, baseline, config):
              for row in phases if row['command'] != 0]
     pairs.append((wrap(circular_mean(centers) - baseline), 0.))
     by_command = sorted(pairs, key=lambda item: item[1])
+    # Full lock reached before the end command: the outermost point repeats its neighbour's angle
+    # (AC clamps at lock). Keep the first command that reaches lock and drop the repeat, so the map
+    # stays one-to-one; a larger command still clips to that lock angle.
+    if len(by_command) > 5 and abs(by_command[-1][0] - by_command[-2][0]) <= config.settling_rad:
+        by_command.pop()
+    if len(by_command) > 5 and abs(by_command[0][0] - by_command[1][0]) <= config.settling_rad:
+        by_command.pop(0)
+    pairs = list(by_command)
     differences = [b[0] - a[0] for a, b in zip(by_command, by_command[1:])]
     if not (all(d > 1e-5 for d in differences) or all(d < -1e-5 for d in differences)):
         raise ValueError('steering response is zero or nonmonotonic')

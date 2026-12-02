@@ -219,6 +219,31 @@ def _env_without_reward(env, skip_throttle_remap=False):
     return json.loads(json.dumps({k: v for k, v in env.items() if k not in skip}, sort_keys=True))
 
 
+def _flat(d, prefix=''):
+    out = {}
+    for k, v in d.items():
+        if isinstance(v, dict):
+            out.update(_flat(v, f'{prefix}{k}.'))
+        else:
+            out[f'{prefix}{k}'] = v
+    return out
+
+
+def transfer_env_diffs(src_env, dst_env, allowed=()):
+    """M1 cross-track warm start (docs/specs/MONZA_driver_m1.md §6.1): ([(dotted key, src value, dst value)] of every
+    EnvConfig field that differs between the env dicts `src_env` (the source run's config.json 'env') and `dst_env`
+    (EnvConfig.to_dict()), and the subset NOT in `allowed` (dotted names, e.g. 'reward.split_units'). Both dicts go
+    through a JSON round trip first (tuples = lists); a block missing on one side counts as its EnvConfig default, so
+    the comparison is on the full config. Returns (all_diffs, disallowed)."""
+    from dataclasses import asdict
+    from .config import EnvConfig
+    from .train_config import config_from_dict
+    full = lambda d: json.loads(json.dumps(asdict(config_from_dict(EnvConfig, json.loads(json.dumps(d))))))
+    a, b = _flat(full(src_env)), _flat(full(dst_env))
+    diffs = [(k, a.get(k), b.get(k)) for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)]
+    return diffs, [d for d in diffs if d[0] not in set(allowed)]
+
+
 def warm_start(model, init_from, cfg):
     """Initialize the fresh StagedSAC `model` (built for TrainConfig `cfg`) from the saved model
     `init_from` (R1 spec §2.5). Refuses (InitMismatch) unless observation / action space, gamma,
@@ -238,6 +263,7 @@ def warm_start(model, init_from, cfg):
     status.json lifetime_steps_offset, 0 if absent), 'lifetime_steps_offset' (= that +
     src_num_timesteps: this run's step 0 on the lifetime axis, chained over warm starts; R3_review req 4)}."""
     w = cfg.warm
+    transfer = bool(getattr(w, 'transfer', False))
     path = Path(init_from).resolve()
     if not path.is_file():
         raise InitMismatch(f'init_from {path} does not exist')
@@ -245,9 +271,13 @@ def warm_start(model, init_from, cfg):
     cfg_path = run_dir / 'config.json'
     if not cfg_path.is_file():
         raise InitMismatch(f'{cfg_path} missing: cannot check the source env config')
+    sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    if getattr(w, 'init_sha256', None) is not None and sha != w.init_sha256:
+        raise InitMismatch(f'init_from {path}: sha256 {sha} != warm.init_sha256 {w.init_sha256}')
     cfg_text = cfg_path.read_text()
     src_cfg = json.loads(cfg_text)
-    src = StagedSAC.load(path, device='cpu')
+    # transfer: the source's (empty) buffer is never used, so do not allocate a 1M one
+    src = StagedSAC.load(path, device='cpu', **({'custom_objects': {'buffer_size': 1}} if transfer else {}))
     bad = []
     if src.observation_space != model.observation_space:
         bad.append(f'observation space {src.observation_space} != {model.observation_space}')
@@ -268,7 +298,13 @@ def warm_start(model, init_from, cfg):
         bad.append(f'critic LayerNorm {ln(src)} != {ln(model)}')
     src_env = src_cfg.get('env') or {}
     relabel = bool(getattr(w, 'throttle_relabel', False))      # R6: the throttle map may differ only then
-    if _env_without_reward(src_env, True) != _env_without_reward(cfg.env.to_dict(), True):
+    env_diffs = None
+    if transfer:             # M1: the whole env (reward and training aids included) except w.transfer_env_diffs
+        env_diffs, disallowed = transfer_env_diffs(src_env, cfg.env.to_dict(), w.transfer_env_diffs)
+        if disallowed:
+            bad.append('transfer: env differs from the source run outside warm.transfer_env_diffs: '
+                       + ', '.join(f'{k} {a!r} -> {b!r}' for k, a, b in disallowed))
+    elif _env_without_reward(src_env, True) != _env_without_reward(cfg.env.to_dict(), True):
         bad.append('env config (without reward) differs from the source run')
     elif not relabel and src_env.get('throttle_remap') != cfg.env.to_dict().get('throttle_remap'):
         bad.append(f"env.throttle_remap {src_env.get('throttle_remap')} != "
@@ -304,7 +340,8 @@ def warm_start(model, init_from, cfg):
     src_offset = 0
     if (run_dir / 'status.json').is_file():
         src_offset = int(json.loads((run_dir / 'status.json').read_text()).get('lifetime_steps_offset') or 0)
-    return {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
+    out = {} if env_diffs is None else {'transfer_env_diffs': [list(d) for d in env_diffs]}
+    return {**out, 'path': str(path), 'sha256': sha,
             'src_num_timesteps': int(src.num_timesteps), 'src_alpha': float(src.alpha),
             'src_config_sha256': hashlib.sha256(cfg_text.encode()).hexdigest(),
             'src_rlsetup_commit': (prov.get('rlsetup') or {}).get('commit'),
